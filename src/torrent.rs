@@ -10,6 +10,7 @@ pub struct TorrentStream {
     pub torrent_id: usize,
     pub file_id: usize,
     pub file_api: librqbit::Api,
+    pub torrent_name: String,
 }
 
 impl fmt::Debug for TorrentStream {
@@ -17,26 +18,30 @@ impl fmt::Debug for TorrentStream {
         f.debug_struct("TorrentStream")
             .field("torrent_id", &self.torrent_id)
             .field("file_id", &self.file_id)
-            // Since file_api doesn't implement Debug, we provide a placeholder string.
+            .field("torrent_name", &self.torrent_name)
             .field("file_api", &"<librqbit::Api>")
             .finish()
     }
 }
 
 /// `download_torrent` takes in a magnet link, fetches the largest file from it and
-/// starts downloading it, returns the necessary info so
+/// starts downloading it, returns the necessary info so we can start an http route
+/// from it that can be sent to video players
 pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
-    // Output folder
-    let output_dir = std::env::var("RQBIT_OUTPUT").unwrap_or_else(|_| "./downloads".into());
+    // Output folder - always use OS temp directory
+    let output_dir = std::env::temp_dir()
+        .join("mf2_downloads")
+        .to_string_lossy()
+        .to_string();
     std::fs::create_dir_all(&output_dir).ok();
 
     // Create the session and Api
-    let session = Session::new_with_opts(output_dir.into(), SessionOptions::default())
+    let session = Session::new_with_opts(output_dir.clone().into(), SessionOptions::default())
         .await
         .map_err(|_| Error::TorrentError("creating torrent session".to_string()))?;
     let api = Api::new(session.clone(), None);
 
-    // 1) Resolve metadata first to pick the largest file (list_only)
+    // Resolve metadata first to pick the largest file (list_only)
     let list_only = session
         .add_torrent(
             AddTorrent::from_url(magnet),
@@ -65,15 +70,13 @@ pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
         }
     };
 
-    // Choose largest file index using info.iter_file_details()
+    // Choose largest file
     let (largest_idx, largest_len) = info
         .iter_file_details()
-        // 1. map_err is called on the Result *before* using '?' to unwrap it.
         .map_err(|_| Error::TorrentError("couldn't get file details".to_string()))?
         .enumerate()
         .max_by_key(|(_, d)| d.len)
         .map(|(i, d)| (i, d.len))
-        // 2. ok_or_else's closure should return the Error value itself, not a Result<T, E>.
         .ok_or_else(|| Error::TorrentError("no file found".to_string()))?;
 
     info!(
@@ -81,7 +84,7 @@ pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
         name, largest_idx, largest_len
     );
 
-    // 2) Add the torrent for real, selecting only that file
+    // 2) Add the torrent for real
     let added = session
         .add_torrent(
             AddTorrent::from_url(magnet),
@@ -108,5 +111,6 @@ pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
         torrent_id: id,
         file_id: largest_idx,
         file_api: api,
+        torrent_name: name,
     })
 }
