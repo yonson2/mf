@@ -1,3 +1,5 @@
 # mf2
 
-todo!
+## TODO
+
+- delete also on program exit (rn only on mpv exit)

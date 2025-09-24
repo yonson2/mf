@@ -1,15 +1,18 @@
-use std::fmt;
+use std::{fmt, time::Duration};
 
 use crate::{Error, Result};
 
-use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Api, Session, SessionOptions};
+use librqbit::{
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, Api, Session, SessionOptions,
+    TorrentStatsState,
+};
 use tracing::{info, warn};
 
 #[derive(Clone)]
 pub struct TorrentStream {
     pub torrent_id: usize,
     pub file_id: usize,
-    pub file_api: librqbit::Api,
+    pub torrent_api: librqbit::Api,
     pub torrent_name: String,
 }
 
@@ -71,7 +74,7 @@ pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
     };
 
     // Choose largest file
-    let (largest_idx, largest_len) = info
+    let (file_id, largest_len) = info
         .iter_file_details()
         .map_err(|_| Error::TorrentError("couldn't get file details".to_string()))?
         .enumerate()
@@ -81,7 +84,7 @@ pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
 
     info!(
         "Torrent: {}, selected largest file index={} size={} bytes",
-        name, largest_idx, largest_len
+        name, file_id, largest_len
     );
 
     // 2) Add the torrent for real
@@ -91,14 +94,14 @@ pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
             Some(AddTorrentOptions {
                 paused: false,
                 overwrite: true,
-                only_files: Some(vec![largest_idx]),
+                only_files: Some(vec![file_id]),
                 ..Default::default()
             }),
         )
         .await
         .map_err(|_| Error::TorrentError("starting file download".to_string()))?;
 
-    let (id, _handle) = match added {
+    let (torrent_id, _handle) = match added {
         AddTorrentResponse::Added(id, handle) => (id, handle),
         AddTorrentResponse::AlreadyManaged(id, handle) => {
             warn!("Torrent was already managed; reusing existing handle");
@@ -107,10 +110,26 @@ pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
         AddTorrentResponse::ListOnly(_) => unreachable!("we didn't set list_only this time"),
     };
 
+    // Wait for torrent to be ready for streaming
+    loop {
+        match api.api_stats_v1(torrent_id.into()) {
+            Ok(stats) => {
+                if matches!(
+                    stats.state,
+                    TorrentStatsState::Live | TorrentStatsState::Paused
+                ) {
+                    break;
+                }
+            }
+            Err(e) => warn!("Error checking torrent state: {e}"),
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
     Ok(TorrentStream {
-        torrent_id: id,
-        file_id: largest_idx,
-        file_api: api,
+        torrent_id,
+        file_id,
+        torrent_api: api,
         torrent_name: name,
     })
 }
