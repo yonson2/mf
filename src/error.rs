@@ -2,10 +2,12 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("An error occurred in the http server: {0}")]
+    #[error("HTTP server error: {0}")]
     HTTPError(#[from] std::io::Error),
-    #[error("An error occurred in the torrent client: {0}")]
+    #[error("Torrent client error: {0}")]
     TorrentError(String),
+    #[error("Configuration error: {0}")]
+    ConfigurationError(#[from] confy::ConfyError),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
