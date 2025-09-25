@@ -20,6 +20,7 @@ impl TrackerClient {
 }
 
 /// `Show` represents an anime being currently watched
+#[derive(Debug)]
 pub struct Show {
     pub title: String,
     pub anilist_id: i32,
@@ -46,7 +47,7 @@ impl From<MediaList> for Show {
         let (title, latest) = if let Some(media) = media_list.media {
             let title = media
                 .title
-                .and_then(|t| t.romaji)
+                .and_then(|t| t.english)
                 .unwrap_or_else(|| format!("Unknown Title (ID: {})", media_list.media_id));
 
             let latest = match media.status {
