@@ -2,6 +2,7 @@ use std::process::Stdio;
 
 use mf2::{
     config::{self},
+    torrent::find_torrent,
     tracker::{Show, TrackerClient},
 };
 use tokio::process::Command;
@@ -25,12 +26,15 @@ async fn main() -> anyhow::Result<()> {
         .get_current_user_anime_list(Some("CURRENT"))
         .await?;
 
+    println!("LEN: {}", anime_list.len());
+
     for anime in anime_list {
         let show: Show = anime.into();
         println!("Watching: {} - {}", show.title, show.progress);
 
         if show.latest > show.progress {
-            println!("NEW EPISODE for {} - {}", show.title, show.latest);
+            let torrent = find_torrent(&show)?;
+            println!("NEW EPISODE for {} - {}", show.title, torrent);
         }
     }
 

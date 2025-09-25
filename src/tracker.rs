@@ -1,3 +1,5 @@
+use std::fmt::Display;
+
 use anilist_sdk::{
     AniListClient,
     models::{MediaList, MediaStatus},
@@ -7,6 +9,14 @@ use anilist_sdk::{
 // atm I don't care, anilist is fine.
 pub struct TrackerClient {
     pub client: AniListClient,
+}
+
+impl TrackerClient {
+    pub fn new(token: String) -> Self {
+        Self {
+            client: AniListClient::with_token(token),
+        }
+    }
 }
 
 /// `Show` represents an anime being currently watched
@@ -19,10 +29,12 @@ pub struct Show {
     pub latest: i32,
 }
 
-impl TrackerClient {
-    pub fn new(token: String) -> Self {
-        Self {
-            client: AniListClient::with_token(token),
+impl Display for Show {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.latest > self.progress {
+            write!(f, "{} - ({} NEW!)", self.title, self.latest - self.progress)
+        } else {
+            write!(f, "{}", self.title)
         }
     }
 }

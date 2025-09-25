@@ -10,4 +10,5 @@ pub enum Error {
     ConfigurationError(#[from] confy::ConfyError),
 }
 
+/// Our own `Result` type wrapping our possible Errors
 pub type Result<T> = std::result::Result<T, Error>;

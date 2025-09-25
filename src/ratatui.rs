@@ -26,22 +26,11 @@ pub struct App {
 impl Default for App {
     fn default() -> Self {
         let mut list_state = ListState::default();
-        list_state.select(Some(0));
+        // list_state.select(Some(0));
         Self {
             running: false,
             list_state,
-            items: vec![
-                "Your Name".to_string(),
-                "Spirited Away".to_string(),
-                "Attack on Titan".to_string(),
-                "Demon Slayer".to_string(),
-                "One Piece".to_string(),
-                "Princess Mononoke".to_string(),
-                "Cowboy Bebop".to_string(),
-                "My Hero Academia".to_string(),
-                "Sailor Moon".to_string(),
-                "Hunter x Hunter".to_string(),
-            ],
+            items: vec![],
         }
     }
 }
@@ -51,7 +40,6 @@ impl App {
         Self::default()
     }
 
-    /// Run the application's main loop.
     pub fn run(mut self, mut terminal: DefaultTerminal) -> Result<()> {
         self.running = true;
         while self.running {
@@ -152,7 +140,7 @@ impl App {
         }
 
         // Instructions at the bottom
-        let instructions = Paragraph::new("↑/↓: Navigate • q/Esc: Quit")
+        let instructions = Paragraph::new("↑ / ↓: Navigate • q/Esc: Quit")
             .style(Style::default().fg(Color::Gray))
             .alignment(Alignment::Center);
 

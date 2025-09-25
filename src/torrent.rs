@@ -1,12 +1,31 @@
 use std::{fmt, time::Duration};
 
-use crate::{Error, Result};
+use crate::{Error, Result, tracker::Show};
 
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, Api, Session, SessionOptions,
     TorrentStatsState,
 };
+use serde::Deserialize;
 use tracing::{info, warn};
+
+#[derive(Debug, Deserialize)]
+struct NyaaRss {
+    channel: NyaaChannel,
+}
+
+#[derive(Debug, Deserialize)]
+struct NyaaChannel {
+    item: Vec<NyaaItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NyaaItem {
+    title: Option<String>,
+    link: String,
+    #[serde(rename = "nyaa:seeders", default)]
+    seeders: u32,
+}
 
 #[derive(Clone)]
 pub struct TorrentStream {
@@ -132,4 +151,52 @@ pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
         torrent_api: api,
         torrent_name: name,
     })
+}
+
+/// `find_torrent` tries to find a torrent link from `nyaa` for the next
+///  episode we haven't yet seen in a `Show`
+pub fn find_torrent(show: &Show) -> Result<String> {
+    let next_episode = show.progress + 1;
+    let query = format!("{} {} 1080p", show.title, next_episode);
+    let encoded_query = urlencoding::encode(&query);
+
+    let url = format!(
+        "https://nyaa.si/?f=0&c=1_2&s=seeders&o=desc&page=rss&q={}",
+        encoded_query
+    );
+
+    info!("Searching nyaa.si for: {}", query);
+
+    let xml_content = ureq::get(&url)
+        .call()
+        .map_err(|e| Error::TorrentError(format!("Failed to fetch from nyaa.si: {}", e)))?
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| Error::TorrentError(format!("Failed to read nyaa response: {}", e)))?;
+
+    let rss: NyaaRss = serde_xml_rs::from_str(&xml_content)
+        .map_err(|e| Error::TorrentError(format!("Failed to parse XML: {}", e)))?;
+
+    if rss.channel.item.is_empty() {
+        return Err(Error::TorrentError(format!(
+            "Couldn't find torrent for show: {}, episode: {}",
+            show.title, next_episode
+        )));
+    }
+
+    // Find the item with the highest seeders
+    let best_item = rss
+        .channel
+        .item
+        .iter()
+        .max_by_key(|item| item.seeders)
+        .unwrap(); // Safe because we checked is_empty above
+
+    info!(
+        "Found torrent: '{}' with {} seeders",
+        best_item.title.as_deref().unwrap_or("No title"),
+        best_item.seeders
+    );
+
+    Ok(best_item.link.clone())
 }

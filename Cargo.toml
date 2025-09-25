@@ -24,3 +24,5 @@ serde = { version = "1.0.226", features = ["derive"] }
 confy = "1.0.0"
 edit = "0.1.5"
 anilist_sdk = { git = "https://github.com/yonson2/anilist_sdk" }
+ureq = "3.1.2"
+serde-xml-rs = "0.6"
