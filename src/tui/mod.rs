@@ -1,5 +1,6 @@
 use crate::{
     config::Config,
+    player, torrent,
     tracker::{Show, TrackerClient},
 };
 use color_eyre::Result;
@@ -82,10 +83,27 @@ fn wrap_line(line: &Line, max_width: usize) -> Text<'static> {
     Text::from(lines)
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum StatusKind {
+    FindingEpisode,
+    PlayingEpisode,
+}
+
 #[derive(Debug)]
 enum AppState {
     Loading,
     Loaded,
+    Status(StatusKind),
+    Error(String),
+}
+
+#[derive(Debug)]
+pub enum UiEvent {
+    LoadResult(std::result::Result<Vec<Show>, String>),
+    DataUpdated(std::result::Result<Vec<Show>, String>),
+    SetStatus(StatusKind),
+    PlaybackDone,
+    ProgressUpdated,
     Error(String),
 }
 
@@ -95,6 +113,7 @@ pub struct App {
     list_state: ListState,
     items: Vec<Show>,
     state: AppState,
+    event_tx: Option<mpsc::Sender<UiEvent>>,
 }
 
 impl Default for App {
@@ -104,6 +123,7 @@ impl Default for App {
             list_state: ListState::default(),
             items: vec![],
             state: AppState::Loading,
+            event_tx: None,
         }
     }
 }
@@ -116,39 +136,42 @@ impl App {
     pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<()> {
         self.running = true;
 
-        // Channel for receiving loaded data
-        let (tx, rx) = mpsc::channel();
+        // Channel for receiving UI events
+        let (tx, rx) = mpsc::channel::<UiEvent>();
+        self.event_tx = Some(tx.clone());
 
         // Start loading anime data in background thread
-        let loading_handle = thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(async {
-                match Self::load_anime_data().await {
-                    Ok(shows) => {
-                        let _ = tx.send(Ok(shows));
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Err(e.to_string()));
-                    }
-                }
-            });
-        });
+        let loading_handle = Self::spawn_load_anime_data(tx.clone(), true);
 
         // Main event loop
         while self.running {
-            // Check for loaded data
-            if let Ok(result) = rx.try_recv() {
-                match result {
-                    Ok(shows) => {
-                        self.items = shows;
-                        self.state = AppState::Loaded;
-                        if !self.items.is_empty() {
-                            self.list_state.select(Some(0));
+            // Process any UI events
+            if let Ok(evt) = rx.try_recv() {
+                match evt {
+                    UiEvent::LoadResult(res) => match res {
+                        Ok(shows) => {
+                            self.items = shows;
+                            self.state = AppState::Loaded;
+                            if !self.items.is_empty() {
+                                self.list_state.select(Some(0));
+                            }
                         }
+                        Err(e) => self.state = AppState::Error(e),
+                    },
+                    UiEvent::DataUpdated(res) => match res {
+                        Ok(shows) => {
+                            self.items = shows;
+                        }
+                        Err(e) => self.state = AppState::Error(e),
+                    },
+                    UiEvent::SetStatus(st) => self.state = AppState::Status(st),
+                    UiEvent::PlaybackDone => {
+                        self.state = AppState::Loaded;
                     }
-                    Err(error_msg) => {
-                        self.state = AppState::Error(error_msg);
+                    UiEvent::ProgressUpdated => {
+                        self.reload_anime_data();
                     }
+                    UiEvent::Error(e) => self.state = AppState::Error(e),
                 }
             }
 
@@ -177,7 +200,7 @@ impl App {
             .get_current_user_anime_list(Some("CURRENT"))
             .await?;
 
-        // Filter for shows with new episodes and convert to Show structs
+        // Filter for shows with new episodes only
         let mut shows_with_new_episodes = Vec::new();
         for anime in anime_list {
             let show: Show = anime.into();
@@ -187,6 +210,31 @@ impl App {
         }
 
         Ok(shows_with_new_episodes)
+    }
+
+    fn reload_anime_data(&mut self) {
+        if let Some(tx) = self.event_tx.clone() {
+            Self::spawn_load_anime_data(tx, false);
+        }
+    }
+
+    fn spawn_load_anime_data(tx: mpsc::Sender<UiEvent>, repaint: bool) -> thread::JoinHandle<()> {
+        thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async {
+                let msg = match Self::load_anime_data().await {
+                    Ok(shows) => {
+                        if repaint {
+                            UiEvent::LoadResult(Ok(shows))
+                        } else {
+                            UiEvent::DataUpdated(Ok(shows))
+                        }
+                    }
+                    Err(e) => UiEvent::LoadResult(Err(e.to_string())),
+                };
+                let _ = tx.send(msg);
+            });
+        })
     }
 
     fn render(&mut self, frame: &mut Frame) {
@@ -214,23 +262,36 @@ impl App {
         // Handle different app states
         match &self.state {
             AppState::Loading => {
-                // Show loading message
                 let loading_msg = Paragraph::new("Fetching user data...")
                     .block(Block::default().borders(Borders::NONE))
                     .alignment(Alignment::Center)
                     .style(Style::default().fg(Color::Yellow));
-
                 frame.render_widget(loading_msg, list_area);
 
-                // Instructions at the bottom
                 let instructions = Paragraph::new("Loading data... q/Esc: Quit")
                     .style(Style::default().fg(Color::Gray))
                     .alignment(Alignment::Center);
                 frame.render_widget(instructions, instruction_area);
                 return;
             }
+            AppState::Status(kind) => {
+                let (text, color) = match kind {
+                    StatusKind::FindingEpisode => ("Finding episode...", Color::Blue),
+                    StatusKind::PlayingEpisode => ("Playing episode...", Color::Green),
+                };
+                let msg = Paragraph::new(text)
+                    .block(Block::default().borders(Borders::NONE))
+                    .alignment(Alignment::Center)
+                    .style(Style::default().fg(color));
+                frame.render_widget(msg, list_area);
+
+                let instructions = Paragraph::new("Working... q/Esc: Quit")
+                    .style(Style::default().fg(Color::Gray))
+                    .alignment(Alignment::Center);
+                frame.render_widget(instructions, instruction_area);
+                return;
+            }
             AppState::Error(err) => {
-                // Show error message
                 let error_msg = Paragraph::new(format!("Error: {}", err))
                     .block(
                         Block::default()
@@ -241,10 +302,8 @@ impl App {
                     )
                     .alignment(Alignment::Center)
                     .style(Style::default().fg(Color::Red));
-
                 frame.render_widget(error_msg, list_area);
 
-                // Instructions at the bottom
                 let instructions = Paragraph::new("Error occurred. q/Esc: Quit")
                     .style(Style::default().fg(Color::Gray))
                     .alignment(Alignment::Center);
@@ -252,7 +311,7 @@ impl App {
                 return;
             }
             AppState::Loaded => {
-                // Continue with normal rendering
+                // fall through to list rendering
             }
         }
 
@@ -266,7 +325,7 @@ impl App {
 
                 if show.latest > show.progress {
                     let new_count = show.latest - show.progress;
-                    spans.push(Span::raw(" - ("));
+                    spans.push(Span::raw(format!(" {} - (", show.progress + 1)));
                     spans.push(Span::styled(
                         format!("{} new!", new_count),
                         Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
@@ -290,9 +349,10 @@ impl App {
         frame.render_stateful_widget(list, list_area, &mut self.list_state);
 
         // Instructions at the bottom
-        let instructions = Paragraph::new("\u{f176} / \u{f175} or k / j: Navigate  q/Esc: Quit")
-            .style(Style::default().fg(Color::Gray))
-            .alignment(Alignment::Center);
+        let instructions =
+            Paragraph::new("\u{f176} / \u{f175} or k / j: Navigate  Enter: Play  q/Esc: Quit")
+                .style(Style::default().fg(Color::Gray))
+                .alignment(Alignment::Center);
 
         frame.render_widget(instructions, instruction_area);
     }
@@ -319,6 +379,7 @@ impl App {
             | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => self.quit(),
             (_, KeyCode::Up | KeyCode::Char('k')) => self.previous_item(),
             (_, KeyCode::Down | KeyCode::Char('j')) => self.next_item(),
+            (_, KeyCode::Enter) => self.play_selected(),
             _ => {}
         }
     }
@@ -343,5 +404,57 @@ impl App {
 
     fn quit(&mut self) {
         self.running = false;
+    }
+
+    fn play_selected(&mut self) {
+        if self.items.is_empty() {
+            return;
+        }
+        // Only act when list is visible
+        if !matches!(self.state, AppState::Loaded) {
+            return;
+        }
+
+        let selected = self.list_state.selected().unwrap_or(0);
+        let show = match self.items.get(selected) {
+            Some(s) => s.clone(),
+            None => return,
+        };
+
+        // Switch to status view: finding
+        self.state = AppState::Status(StatusKind::FindingEpisode);
+        let tx = self.event_tx.clone();
+
+        thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async move {
+                let torrent_url = match torrent::find_torrent(&show) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        if let Some(tx) = tx.as_ref() {
+                            let _ =
+                                tx.send(UiEvent::Error(format!("Failed to find torrent: {}", e)));
+                        }
+                        return;
+                    }
+                };
+
+                if let Some(tx) = tx.as_ref() {
+                    let _ = tx.send(UiEvent::SetStatus(StatusKind::PlayingEpisode));
+                }
+                match player::play_torrent_with_mpv(&show, &torrent_url, tx.clone()).await {
+                    Ok(_) => {
+                        if let Some(tx) = tx.as_ref() {
+                            let _ = tx.send(UiEvent::PlaybackDone);
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(tx) = tx.as_ref() {
+                            let _ = tx.send(UiEvent::Error(format!("Playback failed: {}", e)));
+                        }
+                    }
+                }
+            })
+        });
     }
 }

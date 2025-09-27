@@ -1,6 +1,6 @@
 [package]
 name = "mf2"
-version = "0.1.1"
+version = "0.1.2"
 description = "a minimal anime tracker"
 authors = ["Peter <s@pramos.me>"]
 license = "MIT"

@@ -2,11 +2,12 @@ use std::fmt::Display;
 
 use anilist_sdk::{
     AniListClient,
-    models::{MediaList, MediaStatus},
+    models::{self, MediaList, MediaStatus},
 };
 
 //TODO: do a trait so we can change providers if needed?
 // atm I don't care, anilist is fine.
+#[derive(Clone)]
 pub struct TrackerClient {
     pub client: AniListClient,
 }
@@ -20,14 +21,19 @@ impl TrackerClient {
 }
 
 /// `Show` represents an anime being currently watched
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Show {
+    /// the title of the show
     pub title: String,
-    pub anilist_id: i32,
+    /// the id of the entry of the media list this show is coming from
+    /// not to be confused with the id of the media.
+    pub entry_id: i32,
     /// the number of episodes watched
     pub progress: i32,
     /// the latest episode currently available
     pub latest: i32,
+    /// The status of the show
+    pub status: MediaStatus,
 }
 
 impl Display for Show {
@@ -43,35 +49,51 @@ impl Display for Show {
 impl From<MediaList> for Show {
     fn from(media_list: MediaList) -> Self {
         let progress = media_list.progress.unwrap_or(0);
+        let entry_id = media_list.id;
+        let media_id = media_list.media_id;
 
-        let (title, latest) = if let Some(media) = media_list.media {
-            let title = media
-                .title
-                .and_then(|t| t.english)
-                .unwrap_or_else(|| format!("Unknown Title (ID: {})", media_list.media_id));
+        let (title, latest, status) = media_list.media.map_or_else(
+            || {
+                (
+                    format!("Unknown Title (ID: {})", media_id),
+                    progress,
+                    MediaStatus::Releasing,
+                )
+            },
+            |media| {
+                let title = media
+                    .title
+                    .as_ref()
+                    .and_then(|t| t.romaji.clone())
+                    .unwrap_or_else(|| format!("Unknown Title (ID: {})", media_id));
 
-            let latest = match media.status {
-                Some(MediaStatus::Finished) => media.episodes.unwrap_or(progress),
-                Some(MediaStatus::Releasing) => media
-                    .next_airing_episode
-                    .map(|next| next.episode - 1)
-                    .unwrap_or(progress),
-                _ => progress,
-            };
+                let latest = Self::calculate_latest_episode(&media, progress);
+                let status = media.status.unwrap_or(MediaStatus::Releasing);
 
-            (title, latest)
-        } else {
-            (
-                format!("Unknown Title (ID: {})", media_list.media_id),
-                progress,
-            )
-        };
+                (title, latest, status)
+            },
+        );
 
         Show {
             title,
-            anilist_id: media_list.media_id,
+            entry_id,
             progress,
             latest,
+            status,
+        }
+    }
+}
+
+impl Show {
+    fn calculate_latest_episode(media: &models::MediaListMedia, progress: i32) -> i32 {
+        match media.status {
+            Some(MediaStatus::Finished) => media.episodes.unwrap_or(progress),
+            Some(MediaStatus::Releasing) => media
+                .next_airing_episode
+                .as_ref()
+                .map(|next| next.episode - 1)
+                .unwrap_or(progress),
+            _ => progress,
         }
     }
 }

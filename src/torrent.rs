@@ -23,7 +23,7 @@ struct NyaaChannel {
 struct NyaaItem {
     title: Option<String>,
     link: String,
-    #[serde(rename = "nyaa:seeders", default)]
+    #[serde(rename = "seeders", default)]
     seeders: u32,
 }
 
@@ -46,15 +46,13 @@ impl fmt::Debug for TorrentStream {
     }
 }
 
-/// `download_torrent` takes in a magnet link, fetches the largest file from it and
-/// starts downloading it, returns the necessary info so we can start an http route
-/// from it that can be sent to video players
-pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
+/// `download_torrent` takes in a link to a torrent page/file, downloads the
+/// .torrent bytes, adds it to the session (using from_bytes), selects the
+/// largest file and starts downloading it. Returns a `TorrentStream` used by the
+/// HTTP server for streaming.
+pub async fn download_torrent(link: &str) -> Result<TorrentStream> {
     // Output folder - always use OS temp directory
-    let output_dir = std::env::temp_dir()
-        .join("mf2_downloads")
-        .to_string_lossy()
-        .to_string();
+    let output_dir = downloads_root_dir().to_string_lossy().to_string();
     std::fs::create_dir_all(&output_dir).ok();
 
     // Create the session and Api
@@ -63,17 +61,20 @@ pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
         .map_err(|_| Error::TorrentError("creating torrent session".to_string()))?;
     let api = Api::new(session.clone(), None);
 
+    // Fetch .torrent bytes (convert provider page link to direct download when needed)
+    let torrent_bytes = torrent_bytes_from_link(link).await?;
+
     // Resolve metadata first to pick the largest file (list_only)
     let list_only = session
         .add_torrent(
-            AddTorrent::from_url(magnet),
+            AddTorrent::from_bytes(torrent_bytes.clone()),
             Some(AddTorrentOptions {
                 list_only: true,
                 ..Default::default()
             }),
         )
         .await
-        .map_err(|_| Error::TorrentError("adding list_only torrent".to_string()))?;
+        .map_err(|e| Error::TorrentError(format!("Adding list_only: {e}")))?;
 
     let (info, name) = match list_only {
         AddTorrentResponse::ListOnly(r) => {
@@ -109,7 +110,7 @@ pub async fn download_torrent(magnet: &str) -> Result<TorrentStream> {
     // 2) Add the torrent for real
     let added = session
         .add_torrent(
-            AddTorrent::from_url(magnet),
+            AddTorrent::from_bytes(torrent_bytes),
             Some(AddTorrentOptions {
                 paused: false,
                 overwrite: true,
@@ -199,4 +200,156 @@ pub fn find_torrent(show: &Show) -> Result<String> {
     );
 
     Ok(best_item.link.clone())
+}
+
+/// Async wrapper to download .torrent bytes without blocking the async runtime
+async fn torrent_bytes_from_link(link: &str) -> Result<Vec<u8>> {
+    let bytes = ureq::get(link)
+        .call()
+        .map_err(|e| Error::TorrentError(format!("Failed to fetch torrent data: {}", e)))?
+        .body_mut()
+        .read_to_vec()
+        .map_err(|e| Error::TorrentError(format!("Failed to store bytes: {}", e)))?;
+
+    Ok(bytes)
+}
+
+/// Root directory used to store temporary torrent downloads.
+pub fn downloads_root_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("mf2_downloads")
+}
+
+/// Returns the expected download path for the main file/folder of a torrent stream.
+pub fn download_path_for(stream: &TorrentStream) -> std::path::PathBuf {
+    downloads_root_dir().join(&stream.torrent_name)
+}
+
+/// Deletes the downloaded file or directory associated with the given stream.
+pub fn cleanup_download(stream: &TorrentStream) -> Result<()> {
+    let download_path = download_path_for(stream);
+    if !download_path.exists() {
+        warn!("Download path not found: {}", download_path.display());
+        return Ok(());
+    }
+
+    if download_path.is_dir() {
+        std::fs::remove_dir_all(&download_path).map_err(|e| {
+            Error::TorrentError(format!(
+                "Failed to delete directory {}: {}",
+                download_path.display(),
+                e
+            ))
+        })?;
+    } else {
+        std::fs::remove_file(&download_path).map_err(|e| {
+            Error::TorrentError(format!(
+                "Failed to delete file {}: {}",
+                download_path.display(),
+                e
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Context;
+
+    use super::*;
+
+    #[test]
+    fn test_seeders_parsing() {
+        let xml_content = r#"<?xml version="1.0" encoding="utf-8"?>
+<rss xmlns:atom="http://www.w3.org/2005/Atom" xmlns:nyaa="https://nyaa.si/xmlns/nyaa" version="2.0">
+    <channel>
+        <title>Test RSS</title>
+        <item>
+            <title>[Erai-raws] Tougen Anki - 12 [1080p CR WEBRip HEVC AAC][MultiSub][5A4E59FD]</title>
+            <link>https://nyaa.si/download/2024299.torrent</link>
+            <nyaa:seeders>206</nyaa:seeders>
+        </item>
+        <item>
+            <title>[SubsPlease] Tougen Anki - 12 (1080p) [6DC5B13C].mkv</title>
+            <link>https://nyaa.si/download/2024219.torrent</link>
+            <nyaa:seeders>809</nyaa:seeders>
+        </item>
+    </channel>
+</rss>"#;
+
+        println!("Raw XML:\n{}", xml_content);
+
+        let rss: anyhow::Result<NyaaRss> =
+            serde_xml_rs::from_str(xml_content).context("wrong format");
+        match rss {
+            Ok(parsed) => {
+                println!("Successfully parsed RSS");
+                println!("Number of items: {}", parsed.channel.item.len());
+
+                for (i, item) in parsed.channel.item.iter().enumerate() {
+                    println!(
+                        "Item {}: title={:?}, seeders={}",
+                        i, item.title, item.seeders
+                    );
+                }
+
+                let best_item = parsed
+                    .channel
+                    .item
+                    .iter()
+                    .max_by_key(|item| item.seeders)
+                    .unwrap();
+
+                println!("Best item has {} seeders", best_item.seeders);
+                assert!(best_item.seeders > 0, "Seeders should be parsed correctly");
+            }
+            Err(e) => {
+                println!("Failed to parse RSS: {}", e);
+                panic!("RSS parsing failed: {}", e);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_live_nyaa_search() {
+        let query = "tougen anki 12 1080p";
+        let encoded_query = urlencoding::encode(query);
+        let url = format!(
+            "https://nyaa.si/?f=0&c=1_2&s=seeders&o=desc&page=rss&q={}",
+            encoded_query
+        );
+
+        println!("Searching URL: {}", url);
+
+        let xml_content = ureq::get(&url)
+            .call()
+            .expect("Failed to fetch from nyaa.si")
+            .body_mut()
+            .read_to_string()
+            .expect("Failed to read response");
+
+        let rss: NyaaRss = serde_xml_rs::from_str(&xml_content).expect("Failed to parse XML");
+
+        println!("Found {} items", rss.channel.item.len());
+
+        for (i, item) in rss.channel.item.iter().take(3).enumerate() {
+            println!(
+                "Item {}: title={:?}, seeders={}",
+                i, item.title, item.seeders
+            );
+        }
+
+        if !rss.channel.item.is_empty() {
+            let best_item = rss
+                .channel
+                .item
+                .iter()
+                .max_by_key(|item| item.seeders)
+                .unwrap();
+            println!(
+                "Best item {:#?} has {} seeders",
+                best_item.title, best_item.seeders
+            );
+        }
+    }
 }
