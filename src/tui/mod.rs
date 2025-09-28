@@ -89,12 +89,22 @@ pub enum StatusKind {
     PlayingEpisode,
 }
 
-#[derive(Debug)]
-enum AppState {
+#[derive(Debug, Clone)]
+pub enum AppState {
+    AddingSearchInput(String),
+    AddingSearchResults(Vec<SearchResult>, String), // results, original query
+    AddingEpisodeInput(SearchResult, String),       // selected show, current input
     Loading,
     Loaded,
     Status(StatusKind),
     Error(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct SearchResult {
+    pub title: String,
+    pub id: u32,
+    pub year: Option<u32>,
 }
 
 #[derive(Debug)]
@@ -107,23 +117,28 @@ pub enum UiEvent {
     Error(String),
 }
 
-#[derive(Debug)]
 pub struct App {
     running: bool,
     list_state: ListState,
     items: Vec<Show>,
     state: AppState,
+    client: TrackerClient,
     event_tx: Option<mpsc::Sender<UiEvent>>,
 }
 
 impl Default for App {
     fn default() -> Self {
+        //NOTE: I'm doing a check_auth in main, I'm gonna try
+        // unwrapping here and having a default of a client instead
+        // of an `Option<TrackerClient>`
+        let cfg = Config::load().unwrap();
         Self {
             running: false,
             list_state: ListState::default(),
             items: vec![],
             state: AppState::Loading,
             event_tx: None,
+            client: TrackerClient::new(cfg.anilist_api_key),
         }
     }
 }
@@ -131,6 +146,13 @@ impl Default for App {
 impl App {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn new_with_state(state: AppState) -> Self {
+        Self {
+            state,
+            ..Default::default()
+        }
     }
 
     pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<()> {
@@ -141,7 +163,9 @@ impl App {
         self.event_tx = Some(tx.clone());
 
         // Start loading anime data in background thread
-        let loading_handle = Self::spawn_load_anime_data(tx.clone(), true);
+        if matches!(self.state, AppState::Loading) {
+            self.spawn_load_anime_data(tx.clone(), true);
+        }
 
         // Main event loop
         while self.running {
@@ -184,45 +208,26 @@ impl App {
         }
 
         // Wait for loading task to complete
-        let _ = loading_handle.join();
+        // let _ = loading_handle.join();
         Ok(())
-    }
-
-    async fn load_anime_data() -> anyhow::Result<Vec<Show>> {
-        // Load config and create tracker client
-        let cfg = Config::load()?;
-        let tracker = TrackerClient::new(cfg.anilist_api_key);
-
-        // Get current user's anime list
-        let anime_list = tracker
-            .client
-            .user()
-            .get_current_user_anime_list(Some("CURRENT"))
-            .await?;
-
-        // Filter for shows with new episodes only
-        let mut shows_with_new_episodes = Vec::new();
-        for anime in anime_list {
-            let show: Show = anime.into();
-            if show.latest > show.progress {
-                shows_with_new_episodes.push(show);
-            }
-        }
-
-        Ok(shows_with_new_episodes)
     }
 
     fn reload_anime_data(&mut self) {
         if let Some(tx) = self.event_tx.clone() {
-            Self::spawn_load_anime_data(tx, false);
+            self.spawn_load_anime_data(tx, false);
         }
     }
 
-    fn spawn_load_anime_data(tx: mpsc::Sender<UiEvent>, repaint: bool) -> thread::JoinHandle<()> {
+    fn spawn_load_anime_data(
+        &self,
+        tx: mpsc::Sender<UiEvent>,
+        repaint: bool,
+    ) -> thread::JoinHandle<()> {
+        let client = self.client.clone();
         thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().unwrap();
             rt.block_on(async {
-                let msg = match Self::load_anime_data().await {
+                let msg = match client.get_new_shows().await {
                     Ok(shows) => {
                         if repaint {
                             UiEvent::LoadResult(Ok(shows))
@@ -261,6 +266,26 @@ impl App {
 
         // Handle different app states
         match &self.state {
+            AppState::AddingSearchInput(input) => {
+                self.render_search_input(frame, list_area, instruction_area, input);
+                return;
+            }
+            AppState::AddingSearchResults(results, query) => {
+                let results_clone = results.clone();
+                let query_clone = query.clone();
+                self.render_search_results(
+                    frame,
+                    list_area,
+                    instruction_area,
+                    &results_clone,
+                    &query_clone,
+                );
+                return;
+            }
+            AppState::AddingEpisodeInput(show, input) => {
+                self.render_episode_input(frame, list_area, instruction_area, show, input);
+                return;
+            }
             AppState::Loading => {
                 let loading_msg = Paragraph::new("Fetching user data...")
                     .block(Block::default().borders(Borders::NONE))
@@ -374,32 +399,48 @@ impl App {
 
     /// Handles the key events and updates the state of [`App`].
     fn on_key_event(&mut self, key: KeyEvent) {
-        match (key.modifiers, key.code) {
-            (_, KeyCode::Esc | KeyCode::Char('q'))
-            | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => self.quit(),
-            (_, KeyCode::Up | KeyCode::Char('k')) => self.previous_item(),
-            (_, KeyCode::Down | KeyCode::Char('j')) => self.next_item(),
-            (_, KeyCode::Enter) => self.play_selected(),
-            _ => {}
+        match self.state.clone() {
+            AppState::AddingSearchInput(input) => {
+                self.handle_search_input_keys(key, &input);
+            }
+            AppState::AddingSearchResults(results, query) => {
+                self.handle_search_results_keys(key, &results, &query);
+            }
+            AppState::AddingEpisodeInput(show, input) => {
+                self.handle_episode_input_keys(key, &show, &input);
+            }
+            _ => {
+                if self.handle_quit_keys(key) {
+                    self.quit();
+                    return;
+                }
+
+                match key.code {
+                    KeyCode::Up | KeyCode::Char('k') => self.previous_item(),
+                    KeyCode::Down | KeyCode::Char('j') => self.next_item(),
+                    KeyCode::Enter => self.play_selected(),
+                    _ => {}
+                }
+            }
         }
     }
 
     fn previous_item(&mut self) {
-        let selected = self.list_state.selected().unwrap_or(0);
-        if selected > 0 {
-            self.list_state.select(Some(selected - 1));
-        } else {
-            self.list_state.select(Some(self.items.len() - 1));
+        if !self.can_interact_with_list() {
+            return;
         }
+        self.navigate_list_up(self.items.len());
     }
 
     fn next_item(&mut self) {
-        let selected = self.list_state.selected().unwrap_or(0);
-        if selected < self.items.len() - 1 {
-            self.list_state.select(Some(selected + 1));
-        } else {
-            self.list_state.select(Some(0));
+        if !self.can_interact_with_list() {
+            return;
         }
+        self.navigate_list_down(self.items.len());
+    }
+
+    fn can_interact_with_list(&self) -> bool {
+        !self.items.is_empty() && matches!(self.state, AppState::Loaded)
     }
 
     fn quit(&mut self) {
@@ -407,11 +448,7 @@ impl App {
     }
 
     fn play_selected(&mut self) {
-        if self.items.is_empty() {
-            return;
-        }
-        // Only act when list is visible
-        if !matches!(self.state, AppState::Loaded) {
+        if !self.can_interact_with_list() {
             return;
         }
 
@@ -456,5 +493,272 @@ impl App {
                 }
             })
         });
+    }
+
+    fn render_search_input(
+        &self,
+        frame: &mut Frame,
+        list_area: Rect,
+        instruction_area: Rect,
+        input: &str,
+    ) {
+        let search_block = Block::default()
+            .title(" Search for anime ")
+            .title_alignment(Alignment::Center)
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Blue));
+
+        let search_input = Paragraph::new(format!("> {}", input))
+            .block(search_block)
+            .style(Style::default().fg(Color::White));
+
+        frame.render_widget(search_input, list_area);
+
+        let instructions = Paragraph::new("Type to search • Enter: Search • q/Esc: Quit")
+            .style(Style::default().fg(Color::Gray))
+            .alignment(Alignment::Center);
+        frame.render_widget(instructions, instruction_area);
+    }
+
+    fn render_search_results(
+        &mut self,
+        frame: &mut Frame,
+        list_area: Rect,
+        instruction_area: Rect,
+        results: &[SearchResult],
+        query: &str,
+    ) {
+        let items: Vec<ListItem> = results
+            .iter()
+            .map(|result| {
+                let mut spans = vec![Span::styled(result.title.clone(), Style::default())];
+                if let Some(year) = result.year {
+                    spans.push(Span::styled(
+                        format!(" ({})", year),
+                        Style::default().fg(Color::Gray),
+                    ));
+                }
+                ListItem::new(Line::from(spans))
+            })
+            .collect();
+
+        let list = List::new(items)
+            .block(
+                Block::default()
+                    .title(format!(" Search results for '{}' ", query))
+                    .title_alignment(Alignment::Center)
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(Color::Blue)),
+            )
+            .highlight_style(Style::default().add_modifier(Modifier::BOLD))
+            .highlight_symbol("\u{f178}  ")
+            .style(Style::default().fg(Color::White));
+
+        frame.render_stateful_widget(list, list_area, &mut self.list_state);
+
+        let instructions = Paragraph::new("\u{f176} / \u{f175} or k / j: Navigate • Enter: Select • Backspace: Back • q/Esc: Quit")
+            .style(Style::default().fg(Color::Gray))
+            .alignment(Alignment::Center);
+        frame.render_widget(instructions, instruction_area);
+    }
+
+    fn render_episode_input(
+        &self,
+        frame: &mut Frame,
+        list_area: Rect,
+        instruction_area: Rect,
+        show: &SearchResult,
+        input: &str,
+    ) {
+        let is_valid = Self::is_valid_episode_input(input);
+        let border_color = if is_valid { Color::Blue } else { Color::Red };
+
+        let episode_block = Block::default()
+            .title(format!(" Current episode for '{}' ", show.title))
+            .title_alignment(Alignment::Center)
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(border_color));
+
+        let episode_input = Paragraph::new(format!("Episode: {}", input))
+            .block(episode_block)
+            .style(Style::default().fg(Color::White));
+
+        frame.render_widget(episode_input, list_area);
+
+        let instructions = if is_valid {
+            "Enter episode number • Enter: Confirm • Backspace: Back • q/Esc: Quit"
+        } else {
+            "Enter a valid episode number • Backspace: Back • q/Esc: Quit"
+        };
+
+        let instruction_widget = Paragraph::new(instructions)
+            .style(Style::default().fg(Color::Gray))
+            .alignment(Alignment::Center);
+        frame.render_widget(instruction_widget, instruction_area);
+    }
+
+    fn handle_search_input_keys(&mut self, key: KeyEvent, input: &str) {
+        if self.handle_quit_keys(key) {
+            self.quit();
+            return;
+        }
+
+        match key.code {
+            KeyCode::Enter => {
+                if !input.is_empty() {
+                    self.perform_search(input);
+                }
+            }
+            KeyCode::Backspace => {
+                let mut new_input = input.to_string();
+                new_input.pop();
+                self.state = AppState::AddingSearchInput(new_input);
+            }
+            KeyCode::Char(c) => {
+                let mut new_input = input.to_string();
+                new_input.push(c);
+                self.state = AppState::AddingSearchInput(new_input);
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_search_results_keys(&mut self, key: KeyEvent, results: &[SearchResult], query: &str) {
+        if self.handle_quit_keys(key) {
+            self.quit();
+            return;
+        }
+
+        match key.code {
+            KeyCode::Backspace => {
+                self.state = AppState::AddingSearchInput(query.to_string());
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.navigate_list_up(results.len());
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.navigate_list_down(results.len());
+            }
+            KeyCode::Enter => {
+                self.select_search_result(results);
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_episode_input_keys(&mut self, key: KeyEvent, show: &SearchResult, input: &str) {
+        if self.handle_quit_keys(key) {
+            self.quit();
+            return;
+        }
+
+        match key.code {
+            KeyCode::Char('h') | KeyCode::Backspace => {
+                if input.is_empty() {
+                    // Go back to search results - we need to re-search
+                    self.state = AppState::AddingSearchInput(String::new());
+                } else {
+                    let mut new_input = input.to_string();
+                    new_input.pop();
+                    self.state = AppState::AddingEpisodeInput(show.clone(), new_input);
+                }
+            }
+            KeyCode::Enter => {
+                if let Ok(episode) = input.parse::<u32>() {
+                    self.add_show_to_list(show, episode);
+                }
+            }
+            KeyCode::Char(c) if c.is_ascii_digit() => {
+                let mut new_input = input.to_string();
+                new_input.push(c);
+                self.state = AppState::AddingEpisodeInput(show.clone(), new_input);
+            }
+            _ => {}
+        }
+    }
+
+    fn perform_search(&mut self, query: &str) {
+        // Create dummy search results
+        let dummy_results = vec![
+            SearchResult {
+                title: format!("Attack on Titan matching '{}'", query),
+                id: 1,
+                year: Some(2013),
+            },
+            SearchResult {
+                title: format!("One Piece matching '{}'", query),
+                id: 2,
+                year: Some(1999),
+            },
+            SearchResult {
+                title: format!("Demon Slayer matching '{}'", query),
+                id: 3,
+                year: Some(2019),
+            },
+        ];
+
+        self.state = AppState::AddingSearchResults(dummy_results, query.to_string());
+        self.list_state.select(Some(0));
+    }
+
+    fn add_show_to_list(&mut self, _show: &SearchResult, _episode: u32) {
+        // For now, just transition to loading state to reload the list
+        self.state = AppState::Loading;
+        if let Some(tx) = self.event_tx.clone() {
+            self.spawn_load_anime_data(tx, true);
+        }
+    }
+
+    // Helper methods for common operations
+    fn navigate_list_up(&mut self, list_len: usize) {
+        if list_len == 0 {
+            return;
+        }
+        let selected = self.list_state.selected().unwrap_or(0);
+        if selected > 0 {
+            self.list_state.select(Some(selected - 1));
+        } else {
+            self.list_state.select(Some(list_len - 1));
+        }
+    }
+
+    fn navigate_list_down(&mut self, list_len: usize) {
+        if list_len == 0 {
+            return;
+        }
+        let selected = self.list_state.selected().unwrap_or(0);
+        if selected < list_len - 1 {
+            self.list_state.select(Some(selected + 1));
+        } else {
+            self.list_state.select(Some(0));
+        }
+    }
+
+    fn select_search_result(&mut self, results: &[SearchResult]) {
+        if results.is_empty() {
+            return;
+        }
+        let selected = self.list_state.selected().unwrap_or(0);
+        if let Some(show) = results.get(selected) {
+            self.state = AppState::AddingEpisodeInput(show.clone(), String::new());
+        }
+    }
+
+    fn is_valid_episode_input(input: &str) -> bool {
+        if input.is_empty() {
+            return true;
+        }
+        input.parse::<u32>().is_ok()
+    }
+
+    fn handle_quit_keys(&mut self, key: KeyEvent) -> bool {
+        matches!(
+            (key.modifiers, key.code),
+            (_, KeyCode::Esc | KeyCode::Char('q'))
+                | (
+                    KeyModifiers::CONTROL,
+                    KeyCode::Char('c') | KeyCode::Char('C')
+                )
+        )
     }
 }

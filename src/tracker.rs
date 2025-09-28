@@ -18,6 +18,26 @@ impl TrackerClient {
             client: AniListClient::with_token(token),
         }
     }
+
+    /// `get_new_shows` fetches the user's current anime
+    /// list and filters it by the shows with new episodes
+    pub async fn get_new_shows(&self) -> crate::Result<Vec<Show>> {
+        let anime_list = self
+            .client
+            .user()
+            .get_current_user_anime_list(Some("CURRENT"))
+            .await?;
+
+        let mut shows_with_new_episodes = Vec::new();
+        for anime in anime_list {
+            let show: Show = anime.into();
+            if show.latest > show.progress {
+                shows_with_new_episodes.push(show);
+            }
+        }
+
+        Ok(shows_with_new_episodes)
+    }
 }
 
 /// `Show` represents an anime being currently watched

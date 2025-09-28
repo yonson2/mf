@@ -1,23 +1,45 @@
-use clap::Parser;
-use mf2::{config::Config, tui::App};
+use clap::{Parser, Subcommand};
+use mf2::{
+    config::Config,
+    tui::{App, AppState},
+};
 
 #[derive(Parser)]
 #[command(name = "mf")]
 #[command(about = "A minimal anime tracker")]
 struct Cli {
-    // Future subcommands will go here
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Starts the program in add mode, making it so the
+    /// user can add new shows to their watchlist
+    Add,
 }
 
 #[tokio::main]
 async fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
     Config::check_auth()?;
-    let _cli = Cli::parse();
+    let cli = Cli::parse();
 
     let terminal = ratatui::init();
-    let result = App::new().run(terminal).await;
-    ratatui::restore();
-    result
+    match cli.command {
+        Some(cmd) => match cmd {
+            Commands::Add => {
+                let result = App::new_with_state(AppState::AddingSearchInput(String::new())).run(terminal).await;
+                ratatui::restore();
+                result
+            }
+        },
+        None => {
+            let result = App::new().run(terminal).await;
+            ratatui::restore();
+            result
+        }
+    }
 }
 
 // use std::process::Stdio;

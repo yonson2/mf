@@ -8,6 +8,8 @@ pub enum Error {
     TorrentError(String),
     #[error("Configuration error: {0}")]
     ConfigurationError(#[from] confy::ConfyError),
+    #[error("Anilist error: {0}")]
+    AnilistError(#[from] anilist_sdk::error::AniListError),
 }
 
 /// Our own `Result` type wrapping our possible Errors
