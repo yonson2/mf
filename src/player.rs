@@ -14,7 +14,7 @@ use tokio::process::Command;
 pub async fn play_torrent_with_mpv(
     show: &Show,
     torrent_url: &str,
-    tx: Option<mpsc::Sender<UiEvent>>,
+    tx: mpsc::Sender<UiEvent>,
 ) -> Result<()> {
     let stream = torrent::download_torrent(torrent_url).await?;
 
@@ -55,17 +55,13 @@ pub async fn play_torrent_with_mpv(
                     .await
                 {
                     Ok(_) => {
-                        if let Some(tx) = tx.as_ref() {
-                            let _ = tx.send(UiEvent::ProgressUpdated);
-                        }
+                        let _ = tx.send(UiEvent::ProgressUpdated);
                     }
                     Err(e) => {
-                        if let Some(tx) = tx.as_ref() {
-                            let _ = tx.send(UiEvent::Error(format!(
-                                "Error updating {}'s progress: {}",
-                                show.title, e
-                            )));
-                        }
+                        let _ = tx.send(UiEvent::Error(format!(
+                            "Error updating {}'s progress: {}",
+                            show.title, e
+                        )));
                     }
                 }
             })

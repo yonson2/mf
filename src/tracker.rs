@@ -1,8 +1,9 @@
+use crate::Result;
 use std::fmt::Display;
 
 use anilist_sdk::{
     AniListClient,
-    models::{self, MediaList, MediaStatus},
+    models::{self, Anime, MediaList, MediaStatus},
 };
 
 //TODO: do a trait so we can change providers if needed?
@@ -21,7 +22,7 @@ impl TrackerClient {
 
     /// `get_new_shows` fetches the user's current anime
     /// list and filters it by the shows with new episodes
-    pub async fn get_new_shows(&self) -> crate::Result<Vec<Show>> {
+    pub async fn get_new_shows(&self) -> Result<Vec<Show>> {
         let anime_list = self
             .client
             .user()
@@ -37,6 +38,11 @@ impl TrackerClient {
         }
 
         Ok(shows_with_new_episodes)
+    }
+
+    pub async fn search_shows(&self, search: String) -> Result<Vec<SearchResult>> {
+        let results = self.client.anime().search(&search, 1, 8).await?;
+        Ok(results.into_iter().map(Into::into).collect())
     }
 }
 
@@ -114,6 +120,28 @@ impl Show {
                 .map(|next| next.episode - 1)
                 .unwrap_or(progress),
             _ => progress,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SearchResult {
+    pub title: String,
+    pub id: i32,
+    pub year: Option<i32>,
+}
+
+impl From<Anime> for SearchResult {
+    fn from(value: Anime) -> Self {
+        let title = value
+            .title
+            .as_ref()
+            .and_then(|t| t.romaji.clone())
+            .unwrap_or_else(|| format!("Unknown Title (ID: {})", value.id));
+        Self {
+            title,
+            id: value.id,
+            year: value.start_date.and_then(|fd| fd.year),
         }
     }
 }

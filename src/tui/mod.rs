@@ -1,7 +1,7 @@
 use crate::{
     config::Config,
     player, torrent,
-    tracker::{Show, TrackerClient},
+    tracker::{SearchResult, Show, TrackerClient},
 };
 use color_eyre::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -92,7 +92,7 @@ pub enum StatusKind {
 #[derive(Debug, Clone)]
 pub enum AppState {
     AddingSearchInput(String),
-    AddingSearchResults(Vec<SearchResult>, String), // results, original query
+    AddingSearchResults(String, Vec<SearchResult>), //original query, results
     AddingEpisodeInput(SearchResult, String),       // selected show, current input
     Loading,
     Loaded,
@@ -100,16 +100,10 @@ pub enum AppState {
     Error(String),
 }
 
-#[derive(Debug, Clone)]
-pub struct SearchResult {
-    pub title: String,
-    pub id: u32,
-    pub year: Option<u32>,
-}
-
 #[derive(Debug)]
 pub enum UiEvent {
     LoadResult(std::result::Result<Vec<Show>, String>),
+    LoadSearchResult(std::result::Result<(String, Vec<SearchResult>), String>),
     DataUpdated(std::result::Result<Vec<Show>, String>),
     SetStatus(StatusKind),
     PlaybackDone,
@@ -123,7 +117,7 @@ pub struct App {
     items: Vec<Show>,
     state: AppState,
     client: TrackerClient,
-    event_tx: Option<mpsc::Sender<UiEvent>>,
+    event_ch: (mpsc::Sender<UiEvent>, mpsc::Receiver<UiEvent>),
 }
 
 impl Default for App {
@@ -132,12 +126,13 @@ impl Default for App {
         // unwrapping here and having a default of a client instead
         // of an `Option<TrackerClient>`
         let cfg = Config::load().unwrap();
+
         Self {
             running: false,
             list_state: ListState::default(),
             items: vec![],
             state: AppState::Loading,
-            event_tx: None,
+            event_ch: mpsc::channel::<UiEvent>(),
             client: TrackerClient::new(cfg.anilist_api_key),
         }
     }
@@ -158,19 +153,15 @@ impl App {
     pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<()> {
         self.running = true;
 
-        // Channel for receiving UI events
-        let (tx, rx) = mpsc::channel::<UiEvent>();
-        self.event_tx = Some(tx.clone());
-
         // Start loading anime data in background thread
         if matches!(self.state, AppState::Loading) {
-            self.spawn_load_anime_data(tx.clone(), true);
+            self.spawn_load_anime_data(self.event_ch.0.clone(), true);
         }
 
         // Main event loop
         while self.running {
             // Process any UI events
-            if let Ok(evt) = rx.try_recv() {
+            if let Ok(evt) = self.event_ch.1.try_recv() {
                 match evt {
                     UiEvent::LoadResult(res) => match res {
                         Ok(shows) => {
@@ -179,6 +170,17 @@ impl App {
                             if !self.items.is_empty() {
                                 self.list_state.select(Some(0));
                             }
+                        }
+                        Err(e) => self.state = AppState::Error(e),
+                    },
+                    UiEvent::LoadSearchResult(res) => match res {
+                        // self.state = AppState::AddingSearchResults(dummy_results, query.to_string());
+                        // self.list_state.select(Some(0));
+                        Ok((query, results)) => {
+                            if !results.is_empty() {
+                                self.list_state.select(Some(0));
+                            }
+                            self.state = AppState::AddingSearchResults(query, results);
                         }
                         Err(e) => self.state = AppState::Error(e),
                     },
@@ -193,7 +195,7 @@ impl App {
                         self.state = AppState::Loaded;
                     }
                     UiEvent::ProgressUpdated => {
-                        self.reload_anime_data();
+                        self.spawn_load_anime_data(self.event_ch.0.clone(), false);
                     }
                     UiEvent::Error(e) => self.state = AppState::Error(e),
                 }
@@ -210,12 +212,6 @@ impl App {
         // Wait for loading task to complete
         // let _ = loading_handle.join();
         Ok(())
-    }
-
-    fn reload_anime_data(&mut self) {
-        if let Some(tx) = self.event_tx.clone() {
-            self.spawn_load_anime_data(tx, false);
-        }
     }
 
     fn spawn_load_anime_data(
@@ -259,7 +255,18 @@ impl App {
 
         // Center content both horizontally and vertically
         let content_width = 80.min(main_area.width);
-        let content_height = (self.items.len() as u16 + 5).min(main_area.height);
+
+        // Calculate content height based on current state
+        let height = match &self.state {
+            AppState::Loaded => self.items.len() as u16,
+            AppState::AddingSearchResults(_, results) => results.len() as u16 + 2, // +2 for borders
+            AppState::AddingSearchInput(_) => 3, // 1 for text, 2 for borders
+            AppState::AddingEpisodeInput(_, _) => 3, // 1 for text, 2 for borders
+            AppState::Loading => 1,
+            AppState::Status(_) => 1,
+            AppState::Error(_) => 5, // Keep a fixed height to avoid truncating multi-line errors
+        };
+        let content_height = height.min(main_area.height);
 
         let horizontal_centered = center_horizontal(main_area, content_width);
         let list_area = center_vertical(horizontal_centered, content_height);
@@ -270,7 +277,7 @@ impl App {
                 self.render_search_input(frame, list_area, instruction_area, input);
                 return;
             }
-            AppState::AddingSearchResults(results, query) => {
+            AppState::AddingSearchResults(query, results) => {
                 let results_clone = results.clone();
                 let query_clone = query.clone();
                 self.render_search_results(
@@ -403,7 +410,7 @@ impl App {
             AppState::AddingSearchInput(input) => {
                 self.handle_search_input_keys(key, &input);
             }
-            AppState::AddingSearchResults(results, query) => {
+            AppState::AddingSearchResults(query, results) => {
                 self.handle_search_results_keys(key, &results, &query);
             }
             AppState::AddingEpisodeInput(show, input) => {
@@ -460,7 +467,7 @@ impl App {
 
         // Switch to status view: finding
         self.state = AppState::Status(StatusKind::FindingEpisode);
-        let tx = self.event_tx.clone();
+        let tx = self.event_ch.0.clone();
 
         thread::spawn(move || {
             let rt = tokio::runtime::Runtime::new().unwrap();
@@ -468,27 +475,18 @@ impl App {
                 let torrent_url = match torrent::find_torrent(&show) {
                     Ok(u) => u,
                     Err(e) => {
-                        if let Some(tx) = tx.as_ref() {
-                            let _ =
-                                tx.send(UiEvent::Error(format!("Failed to find torrent: {}", e)));
-                        }
+                        let _ = tx.send(UiEvent::Error(format!("Failed to find torrent: {}", e)));
                         return;
                     }
                 };
 
-                if let Some(tx) = tx.as_ref() {
-                    let _ = tx.send(UiEvent::SetStatus(StatusKind::PlayingEpisode));
-                }
+                let _ = tx.send(UiEvent::SetStatus(StatusKind::PlayingEpisode));
                 match player::play_torrent_with_mpv(&show, &torrent_url, tx.clone()).await {
                     Ok(_) => {
-                        if let Some(tx) = tx.as_ref() {
-                            let _ = tx.send(UiEvent::PlaybackDone);
-                        }
+                        let _ = tx.send(UiEvent::PlaybackDone);
                     }
                     Err(e) => {
-                        if let Some(tx) = tx.as_ref() {
-                            let _ = tx.send(UiEvent::Error(format!("Playback failed: {}", e)));
-                        }
+                        let _ = tx.send(UiEvent::Error(format!("Playback failed: {}", e)));
                     }
                 }
             })
@@ -677,36 +675,26 @@ impl App {
         }
     }
 
-    fn perform_search(&mut self, query: &str) {
-        // Create dummy search results
-        let dummy_results = vec![
-            SearchResult {
-                title: format!("Attack on Titan matching '{}'", query),
-                id: 1,
-                year: Some(2013),
-            },
-            SearchResult {
-                title: format!("One Piece matching '{}'", query),
-                id: 2,
-                year: Some(1999),
-            },
-            SearchResult {
-                title: format!("Demon Slayer matching '{}'", query),
-                id: 3,
-                year: Some(2019),
-            },
-        ];
-
-        self.state = AppState::AddingSearchResults(dummy_results, query.to_string());
-        self.list_state.select(Some(0));
+    fn perform_search(&mut self, query: &str) -> std::thread::JoinHandle<()> {
+        let client = self.client.clone();
+        let tx = self.event_ch.0.clone();
+        let query = query.to_string();
+        thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async {
+                let msg = match client.search_shows(query.clone()).await {
+                    Ok(res) => UiEvent::LoadSearchResult(Ok((query, res))),
+                    Err(e) => UiEvent::LoadSearchResult(Err(e.to_string())),
+                };
+                let _ = tx.send(msg);
+            })
+        })
     }
 
     fn add_show_to_list(&mut self, _show: &SearchResult, _episode: u32) {
         // For now, just transition to loading state to reload the list
         self.state = AppState::Loading;
-        if let Some(tx) = self.event_tx.clone() {
-            self.spawn_load_anime_data(tx, true);
-        }
+        self.spawn_load_anime_data(self.event_ch.0.clone(), true);
     }
 
     // Helper methods for common operations
