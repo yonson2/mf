@@ -4,8 +4,17 @@ use mf2::{
     tui::{App, AppState},
 };
 
+/// mf — minimal anime tracker and player.
+///
+/// Fetches your AniList watchlist and lists shows with new episodes.
+///
+/// Examples:
+///   mf                 Launch the TUI and list new episodes
+///   mf add             Launch the TUI in Add mode to search/add shows
+///   mf config          Open the configuration file in your editor
+///   mf config --path   Print the configuration file path
 #[derive(Parser)]
-#[command(name = "mf")]
+#[command(name = "mf", version, author)]
 #[command(about = "A minimal anime tracker")]
 struct Cli {
     #[command(subcommand)]
@@ -14,12 +23,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Starts the program in add mode, making it so the
-    /// user can add new shows to their watchlist
+    /// Launch the TUI in Add mode to search and add shows
     Add,
-    /// Manage configuration file
+    /// Manage the configuration file
+    ///
+    /// By default, opens the config in your default editor.
+    /// Use --path to print the config path and exit.
     Config {
-        /// Print the configuration file path
+        /// Print only the configuration file path and exit
         #[arg(long)]
         path: bool,
     },

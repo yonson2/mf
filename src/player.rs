@@ -5,8 +5,8 @@ use crate::{Result, http, torrent};
 
 use std::process::Stdio;
 use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::time::sleep;
 use tokio::process::Command;
 
 /// End-to-end flow to add a torrent to the client, expose it over HTTP,
@@ -28,45 +28,40 @@ pub async fn play_torrent_with_mpv(
         .spawn()
         .map_err(|e| crate::Error::TorrentError(format!("Failed to launch mpv: {}", e)))?;
 
-    // Start timing when mpv starts
-    let start_time = Instant::now();
+    // Schedule a progress update exactly after 5 minutes of playback.
+    const MIN_WATCH_DURATION: Duration = Duration::from_secs(300);
+    let show_for_update = show.clone();
+    let tx_for_update = tx.clone();
+    let progress_update_task = tokio::spawn(async move {
+        sleep(MIN_WATCH_DURATION).await;
+        let cfg = Config::load().unwrap();
+        let tc = TrackerClient::new(cfg.anilist_api_key);
+        match tc
+            .client
+            .user()
+            .update_media_list_progress(show_for_update.entry_id, show_for_update.progress + 1)
+            .await
+        {
+            Ok(_) => {
+                let _ = tx_for_update.send(UiEvent::ProgressUpdated);
+            }
+            Err(e) => {
+                let _ = tx_for_update.send(UiEvent::Error(format!(
+                    "Error updating {}'s progress: {}",
+                    show_for_update.title, e
+                )));
+            }
+        }
+    });
 
-    // Wait for mpv to exit
+    // Wait for mpv to exit; if it exits before 5 minutes, cancel the scheduled update
     let _status = child
         .wait()
         .await
         .map_err(|e| crate::Error::TorrentError(format!("Failed to wait for mpv: {}", e)))?;
 
-    // Check if mpv ran for at least 5 minutes (300 seconds)
-    let watch_duration = start_time.elapsed();
-    const MIN_WATCH_DURATION: Duration = Duration::from_secs(300);
-
-    if watch_duration >= MIN_WATCH_DURATION {
-        let show = show.clone();
-        thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(async move {
-                let cfg = Config::load().unwrap();
-                let tc = TrackerClient::new(cfg.anilist_api_key);
-                match tc
-                    .client
-                    .user()
-                    .update_media_list_progress(show.entry_id, show.progress + 1)
-                    .await
-                {
-                    Ok(_) => {
-                        let _ = tx.send(UiEvent::ProgressUpdated);
-                    }
-                    Err(e) => {
-                        let _ = tx.send(UiEvent::Error(format!(
-                            "Error updating {}'s progress: {}",
-                            show.title, e
-                        )));
-                    }
-                }
-            })
-        });
-    }
+    // Abort the progress update task if still pending
+    progress_update_task.abort();
 
     // Stop the HTTP server
     server_handle.abort();

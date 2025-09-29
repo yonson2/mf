@@ -44,6 +44,7 @@ impl HandleInput for App {
                     KeyCode::Up | KeyCode::Char('k') => self.previous_item(),
                     KeyCode::Down | KeyCode::Char('j') => self.next_item(),
                     KeyCode::Enter => self.play_selected(),
+                    KeyCode::Char('+') => self.increase_watch_count(),
                     _ => {}
                 }
             }

@@ -120,6 +120,7 @@ impl RenderView for App {
                 let (text, color) = match kind {
                     StatusKind::FindingEpisode => ("Finding episode...", Color::Blue),
                     StatusKind::PlayingEpisode => ("Playing episode...", Color::Green),
+                    StatusKind::UpdatingList => ("Updating list...", Color::LightBlue),
                 };
                 let msg = Paragraph::new(text)
                     .block(Block::default().borders(Borders::NONE))

@@ -1,10 +1,11 @@
 [package]
 name = "mf2"
-version = "0.1.4"
+version = "0.1.5"
 description = "a minimal anime tracker"
 authors = ["Peter <s@pramos.me>"]
 license = "MIT"
 edition = "2024"
+autobins = false
 
 [dependencies]
 crossterm = "0.29"
@@ -25,5 +26,9 @@ confy = "1.0.0"
 edit = "0.1.5"
 anilist_sdk = { git = "https://github.com/yonson2/anilist_sdk" }
 ureq = { version = "3.1.2", features = ["json"] }
-serde-xml-rs = "0.6"
+serde-xml-rs = "0.8"
 clap = { version = "4.5.48", features = ["derive"] }
+
+[[bin]]
+name = "mf"
+path = "src/main.rs"

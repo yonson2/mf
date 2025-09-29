@@ -80,18 +80,18 @@ impl App {
                         }
                         Err(e) => self.state = AppState::Error(e),
                     },
+                    UiEvent::DataUpdated(res) => match res {
+                        Ok(shows) => {
+                            self.items = shows;
+                        }
+                        Err(e) => self.state = AppState::Error(e),
+                    },
                     UiEvent::LoadSearchResult(res) => match res {
                         Ok((query, results)) => {
                             if !results.is_empty() {
                                 self.list_state.select(Some(0));
                             }
                             self.state = AppState::AddingSearchResults(query, results);
-                        }
-                        Err(e) => self.state = AppState::Error(e),
-                    },
-                    UiEvent::DataUpdated(res) => match res {
-                        Ok(shows) => {
-                            self.items = shows;
                         }
                         Err(e) => self.state = AppState::Error(e),
                     },

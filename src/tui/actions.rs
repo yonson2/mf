@@ -18,6 +18,7 @@ pub trait Actions {
     fn next_item(&mut self);
     fn can_interact_with_list(&self) -> bool;
     fn quit(&mut self);
+    fn increase_watch_count(&mut self);
     fn play_selected(&mut self);
     fn perform_search(&mut self, query: &str) -> thread::JoinHandle<()>;
     fn add_show_to_list(&mut self, show: &SearchResult, episode: u32);
@@ -73,15 +74,48 @@ impl Actions for App {
         self.running = false;
     }
 
+    fn increase_watch_count(&mut self) {
+        let Some(selected) = self.list_state.selected() else {
+            return;
+        };
+        let Some(show) = self.items.get(selected).cloned() else {
+            return;
+        };
+        let tc = self.client.clone();
+        let tx = self.event_ch.0.clone();
+        thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async move {
+                let _ = tx.send(UiEvent::SetStatus(StatusKind::UpdatingList));
+                match tc
+                    .client
+                    .user()
+                    .update_media_list_progress(show.entry_id, show.progress + 1)
+                    .await
+                {
+                    Ok(_) => {
+                        let _ = tx.send(UiEvent::PlaybackDone);
+                    }
+                    Err(e) => {
+                        let _ = tx.send(UiEvent::Error(format!(
+                            "Error updating {}'s progress: {}",
+                            show.title, e
+                        )));
+                    }
+                }
+            })
+        });
+    }
     fn play_selected(&mut self) {
         if !self.can_interact_with_list() {
             return;
         }
 
-        let selected = self.list_state.selected().unwrap_or(0);
-        let show = match self.items.get(selected) {
-            Some(s) => s.clone(),
-            None => return,
+        let Some(selected) = self.list_state.selected() else {
+            return;
+        };
+        let Some(show) = self.items.get(selected).cloned() else {
+            return;
         };
 
         self.state = AppState::Status(StatusKind::FindingEpisode);

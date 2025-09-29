@@ -4,6 +4,7 @@ use crate::tracker::SearchResult;
 pub enum StatusKind {
     FindingEpisode,
     PlayingEpisode,
+    UpdatingList,
 }
 
 #[derive(Debug, Clone)]
