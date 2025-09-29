@@ -83,6 +83,17 @@ fn wrap_line(line: &Line, max_width: usize) -> Text<'static> {
     Text::from(lines)
 }
 
+fn calculate_wrapped_height(titles: &[&str], available_width: usize) -> u16 {
+    titles
+        .iter()
+        .map(|title| {
+            let line = Line::from(vec![Span::raw(*title)]);
+            let wrapped_text = wrap_line(&line, available_width);
+            wrapped_text.lines.len() as u16
+        })
+        .sum::<u16>()
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum StatusKind {
     FindingEpisode,
@@ -174,8 +185,6 @@ impl App {
                         Err(e) => self.state = AppState::Error(e),
                     },
                     UiEvent::LoadSearchResult(res) => match res {
-                        // self.state = AppState::AddingSearchResults(dummy_results, query.to_string());
-                        // self.list_state.select(Some(0));
                         Ok((query, results)) => {
                             if !results.is_empty() {
                                 self.list_state.select(Some(0));
@@ -258,8 +267,43 @@ impl App {
 
         // Calculate content height based on current state
         let height = match &self.state {
-            AppState::Loaded => self.items.len() as u16,
-            AppState::AddingSearchResults(_, results) => results.len() as u16 + 2, // +2 for borders
+            AppState::Loaded => {
+                let available_width = content_width.saturating_sub(2) as usize;
+                let titles: Vec<String> = self
+                    .items
+                    .iter()
+                    .map(|show| {
+                        if show.latest > show.progress {
+                            let new_count = show.latest - show.progress;
+                            format!(
+                                "{} {} - ({} new!)",
+                                show.title,
+                                show.progress + 1,
+                                new_count
+                            )
+                        } else {
+                            format!("{} {}/{}", show.title, show.progress, show.latest)
+                        }
+                    })
+                    .collect();
+                let title_refs: Vec<&str> = titles.iter().map(|s| s.as_str()).collect();
+                calculate_wrapped_height(&title_refs, available_width)
+            }
+            AppState::AddingSearchResults(_, results) => {
+                let available_width = content_width.saturating_sub(2) as usize;
+                let titles: Vec<String> = results
+                    .iter()
+                    .map(|result| {
+                        if let Some(year) = result.year {
+                            format!("{} ({})", result.title, year)
+                        } else {
+                            result.title.clone()
+                        }
+                    })
+                    .collect();
+                let title_refs: Vec<&str> = titles.iter().map(|s| s.as_str()).collect();
+                calculate_wrapped_height(&title_refs, available_width) + 2 // +2 for borders
+            }
             AppState::AddingSearchInput(_) => 3, // 1 for text, 2 for borders
             AppState::AddingEpisodeInput(_, _) => 3, // 1 for text, 2 for borders
             AppState::Loading => 1,

@@ -9,7 +9,6 @@ pub const AUTHORIZATION_URL: &str =
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     pub anilist_api_key: String,
-    pub user_id: String,
 }
 
 impl Config {

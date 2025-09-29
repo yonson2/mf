@@ -29,7 +29,9 @@ async fn main() -> color_eyre::Result<()> {
     match cli.command {
         Some(cmd) => match cmd {
             Commands::Add => {
-                let result = App::new_with_state(AppState::AddingSearchInput(String::new())).run(terminal).await;
+                let result = App::new_with_state(AppState::AddingSearchInput(String::new()))
+                    .run(terminal)
+                    .await;
                 ratatui::restore();
                 result
             }
