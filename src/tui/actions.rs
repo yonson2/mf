@@ -1,5 +1,5 @@
 use std::sync::mpsc;
-use tokio::task::{self, JoinHandle};
+use tokio::task::JoinHandle;
 
 use crate::tracker::SearchResult;
 use crate::{player, torrent};
@@ -9,11 +9,7 @@ use super::events::UiEvent;
 use super::state::{AppState, StatusKind};
 
 pub trait Actions {
-    fn spawn_load_anime_data(
-        &self,
-        tx: mpsc::Sender<UiEvent>,
-        repaint: bool,
-    ) -> JoinHandle<()>;
+    fn spawn_load_anime_data(&self, tx: mpsc::Sender<UiEvent>, repaint: bool) -> JoinHandle<()>;
     fn previous_item(&mut self);
     fn next_item(&mut self);
     fn can_interact_with_list(&self) -> bool;
@@ -28,11 +24,7 @@ pub trait Actions {
 }
 
 impl Actions for App {
-    fn spawn_load_anime_data(
-        &self,
-        tx: mpsc::Sender<UiEvent>,
-        repaint: bool,
-    ) -> JoinHandle<()> {
+    fn spawn_load_anime_data(&self, tx: mpsc::Sender<UiEvent>, repaint: bool) -> JoinHandle<()> {
         let client = self.client.clone();
         tokio::spawn(async move {
             let msg = match client.get_new_shows().await {
@@ -116,24 +108,10 @@ impl Actions for App {
         let tx = self.event_ch.0.clone();
 
         tokio::spawn(async move {
-            // Blocking network fetch; run it off the core threads.
-            let find_result = task::spawn_blocking({
-                let show_for_search = show.clone();
-                move || torrent::find_torrent(&show_for_search)
-            })
-            .await;
-
-            let torrent_url = match find_result {
-                Ok(Ok(u)) => u,
-                Ok(Err(e)) => {
+            let torrent_url = match torrent::find_torrent(&show).await {
+                Ok(u) => u,
+                Err(e) => {
                     let _ = tx.send(UiEvent::Error(format!("Failed to find torrent: {}", e)));
-                    return;
-                }
-                Err(join_err) => {
-                    let _ = tx.send(UiEvent::Error(format!(
-                        "Failed to join spawn_blocking task: {}",
-                        join_err
-                    )));
                     return;
                 }
             };

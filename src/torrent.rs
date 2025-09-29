@@ -156,7 +156,7 @@ pub async fn download_torrent(link: &str) -> Result<TorrentStream> {
 
 /// `find_torrent` tries to find a torrent link from `nyaa` for the next
 ///  episode we haven't yet seen in a `Show`
-pub fn find_torrent(show: &Show) -> Result<String> {
+pub async fn find_torrent(show: &Show) -> Result<String> {
     let next_episode = show.progress + 1;
     let query = format!("{} {} 1080p", show.title, next_episode);
     let encoded_query = urlencoding::encode(&query);
@@ -168,11 +168,11 @@ pub fn find_torrent(show: &Show) -> Result<String> {
 
     info!("Searching nyaa.si for: {}", query);
 
-    let xml_content = ureq::get(&url)
-        .call()
+    let xml_content = reqwest::get(&url)
+        .await
         .map_err(|e| Error::TorrentError(format!("Failed to fetch from nyaa.si: {}", e)))?
-        .body_mut()
-        .read_to_string()
+        .text()
+        .await
         .map_err(|e| Error::TorrentError(format!("Failed to read nyaa response: {}", e)))?;
 
     let rss: NyaaRss = serde_xml_rs::from_str(&xml_content)
@@ -204,19 +204,14 @@ pub fn find_torrent(show: &Show) -> Result<String> {
 
 /// Async wrapper to download .torrent bytes without blocking the async runtime
 async fn torrent_bytes_from_link(link: &str) -> Result<Vec<u8>> {
-    let link = link.to_string();
-    let bytes = tokio::task::spawn_blocking(move || {
-        ureq::get(&link)
-            .call()
-            .map_err(|e| Error::TorrentError(format!("Failed to fetch torrent data: {}", e)))?
-            .body_mut()
-            .read_to_vec()
-            .map_err(|e| Error::TorrentError(format!("Failed to store bytes: {}", e)))
-    })
-    .await
-    .map_err(|e| Error::TorrentError(format!("Failed to join blocking fetch: {}", e)))??;
+    let bytes = reqwest::get(link)
+        .await
+        .map_err(|e| Error::TorrentError(format!("Failed to fetch torrent data: {}", e)))?
+        .bytes()
+        .await
+        .map_err(|e| Error::TorrentError(format!("Failed to store bytes: {}", e)))?;
 
-    Ok(bytes)
+    Ok(bytes.to_vec())
 }
 
 /// Root directory used to store temporary torrent downloads.
@@ -326,11 +321,11 @@ mod tests {
 
         println!("Searching URL: {}", url);
 
-        let xml_content = ureq::get(&url)
-            .call()
+        let xml_content = reqwest::get(&url)
+            .await
             .expect("Failed to fetch from nyaa.si")
-            .body_mut()
-            .read_to_string()
+            .text()
+            .await
             .expect("Failed to read response");
 
         let rss: NyaaRss = serde_xml_rs::from_str(&xml_content).expect("Failed to parse XML");
