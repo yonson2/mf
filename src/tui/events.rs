@@ -1,0 +1,23 @@
+use super::state::StatusKind;
+use crate::tracker::{SearchResult, Show};
+
+#[derive(Debug)]
+pub enum UiEvent {
+    /// `LoadResult` is called when the user's currently watching list
+    /// has been loaded.
+    LoadResult(std::result::Result<Vec<Show>, String>),
+    /// `LoadSearchResult` is called when the shows for a user's query have been loaded
+    LoadSearchResult(std::result::Result<(String, Vec<SearchResult>), String>),
+    /// `DataUpdated` is called after a user finishes watching an episode, we update
+    /// the list without triggering a repaint of the current view.
+    DataUpdated(std::result::Result<Vec<Show>, String>),
+    /// `SetStatus` changes the view of the screen while the user is playing an episode
+    /// (finding, playing, etc...)
+    SetStatus(StatusKind),
+    /// Event to transition to the main list after playing an episode.
+    PlaybackDone,
+    /// Event to trigger an update of the user's current list.
+    ProgressUpdated,
+    /// When an error happens, displays it to the user.
+    Error(String),
+}

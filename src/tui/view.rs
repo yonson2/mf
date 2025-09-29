@@ -1,0 +1,293 @@
+use ratatui::{
+    Frame,
+    layout::{Alignment, Constraint, Direction, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, List, ListItem, Paragraph},
+};
+
+use crate::tracker::SearchResult;
+
+use super::App;
+use super::state::{AppState, StatusKind};
+use super::utils::{
+    calculate_wrapped_height, center_horizontal, center_vertical, is_valid_episode_input, wrap_line,
+};
+
+pub trait RenderView {
+    fn render(&mut self, frame: &mut Frame);
+}
+
+impl RenderView for App {
+    fn render(&mut self, frame: &mut Frame) {
+        let area = frame.area();
+
+        let main_chunks = ratatui::layout::Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Fill(1), Constraint::Length(1)])
+            .split(area);
+
+        let main_area = main_chunks[0];
+        let instruction_area = main_chunks[1];
+
+        let content_width = 80.min(main_area.width);
+
+        let height = match &self.state {
+            AppState::Loaded => {
+                let available_width = content_width.saturating_sub(2) as usize;
+                let titles: Vec<String> = self
+                    .items
+                    .iter()
+                    .map(|show| {
+                        if show.latest > show.progress {
+                            let new_count = show.latest - show.progress;
+                            format!(
+                                "{} {} - ({} new!)",
+                                show.title,
+                                show.progress + 1,
+                                new_count
+                            )
+                        } else {
+                            format!("{} {}/{}", show.title, show.progress, show.latest)
+                        }
+                    })
+                    .collect();
+                let title_refs: Vec<&str> = titles.iter().map(|s| s.as_str()).collect();
+                calculate_wrapped_height(&title_refs, available_width)
+            }
+            AppState::AddingSearchResults(_, results) => {
+                let available_width = content_width.saturating_sub(2) as usize;
+                let titles: Vec<String> = results
+                    .iter()
+                    .map(|result| {
+                        if let Some(year) = result.year {
+                            format!("{} ({})", result.title, year)
+                        } else {
+                            result.title.clone()
+                        }
+                    })
+                    .collect();
+                let title_refs: Vec<&str> = titles.iter().map(|s| s.as_str()).collect();
+                calculate_wrapped_height(&title_refs, available_width) + 2
+            }
+            AppState::AddingSearchInput(_) => 3,
+            AppState::AddingEpisodeInput(_, _) => 3,
+            AppState::Loading => 1,
+            AppState::Status(_) => 1,
+            AppState::Error(_) => 5,
+        };
+        let content_height = height.min(main_area.height);
+
+        let horizontal_centered = center_horizontal(main_area, content_width);
+        let list_area = center_vertical(horizontal_centered, content_height);
+
+        match &self.state {
+            AppState::AddingSearchInput(input) => {
+                render_search_input(frame, list_area, instruction_area, input);
+                return;
+            }
+            AppState::AddingSearchResults(query, results) => {
+                let results_clone = results.clone();
+                let query_clone = query.clone();
+                render_search_results(
+                    &mut self.list_state,
+                    frame,
+                    list_area,
+                    instruction_area,
+                    &results_clone,
+                    &query_clone,
+                );
+                return;
+            }
+            AppState::AddingEpisodeInput(show, input) => {
+                render_episode_input(frame, list_area, instruction_area, show, input);
+                return;
+            }
+            AppState::Loading => {
+                let loading_msg = Paragraph::new("Fetching user data...")
+                    .block(Block::default().borders(Borders::NONE))
+                    .alignment(Alignment::Center)
+                    .style(Style::default().fg(Color::Yellow));
+                frame.render_widget(loading_msg, list_area);
+
+                let instructions = Paragraph::new("Loading data... q/Esc: Quit")
+                    .style(Style::default().fg(Color::Gray))
+                    .alignment(Alignment::Center);
+                frame.render_widget(instructions, instruction_area);
+                return;
+            }
+            AppState::Status(kind) => {
+                let (text, color) = match kind {
+                    StatusKind::FindingEpisode => ("Finding episode...", Color::Blue),
+                    StatusKind::PlayingEpisode => ("Playing episode...", Color::Green),
+                };
+                let msg = Paragraph::new(text)
+                    .block(Block::default().borders(Borders::NONE))
+                    .alignment(Alignment::Center)
+                    .style(Style::default().fg(color));
+                frame.render_widget(msg, list_area);
+
+                let instructions = Paragraph::new("Working... q/Esc: Quit")
+                    .style(Style::default().fg(Color::Gray))
+                    .alignment(Alignment::Center);
+                frame.render_widget(instructions, instruction_area);
+                return;
+            }
+            AppState::Error(err) => {
+                let error_msg = Paragraph::new(format!("Error: {}", err))
+                    .block(
+                        Block::default()
+                            .title(" Error ")
+                            .title_alignment(Alignment::Center)
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(Color::Red)),
+                    )
+                    .alignment(Alignment::Center)
+                    .style(Style::default().fg(Color::Red));
+                frame.render_widget(error_msg, list_area);
+
+                let instructions = Paragraph::new("Error occurred. q/Esc: Quit")
+                    .style(Style::default().fg(Color::Gray))
+                    .alignment(Alignment::Center);
+                frame.render_widget(instructions, instruction_area);
+                return;
+            }
+            AppState::Loaded => {}
+        }
+
+        let available_width = list_area.width.saturating_sub(2) as usize;
+        let items: Vec<ListItem> = self
+            .items
+            .iter()
+            .map(|show| {
+                let mut spans = vec![Span::styled(show.title.clone(), Style::default())];
+
+                if show.latest > show.progress {
+                    let new_count = show.latest - show.progress;
+                    spans.push(Span::raw(format!(" {} - (", show.progress + 1)));
+                    spans.push(Span::styled(
+                        format!("{} new!", new_count),
+                        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+                    ));
+                    spans.push(Span::raw(")"));
+                }
+
+                let line = Line::from(spans);
+                let wrapped_text = wrap_line(&line, available_width);
+                ListItem::new(wrapped_text)
+            })
+            .collect();
+
+        let list = List::new(items)
+            .block(Block::default().borders(Borders::NONE))
+            .highlight_style(Style::default().add_modifier(Modifier::BOLD))
+            .highlight_symbol("\u{f178}  ")
+            .style(Style::default().fg(Color::White));
+
+        frame.render_stateful_widget(list, list_area, &mut self.list_state);
+
+        let instructions =
+            Paragraph::new("\u{f176} / \u{f175} or k / j: Navigate  Enter: Play  q/Esc: Quit")
+                .style(Style::default().fg(Color::Gray))
+                .alignment(Alignment::Center);
+
+        frame.render_widget(instructions, instruction_area);
+    }
+}
+
+fn render_search_input(frame: &mut Frame, list_area: Rect, instruction_area: Rect, input: &str) {
+    let search_block = Block::default()
+        .title(" Search for anime ")
+        .title_alignment(Alignment::Center)
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Blue));
+
+    let search_input = Paragraph::new(format!("> {}", input))
+        .block(search_block)
+        .style(Style::default().fg(Color::White));
+
+    frame.render_widget(search_input, list_area);
+
+    let instructions = Paragraph::new("Type to search • Enter: Search • q/Esc: Quit")
+        .style(Style::default().fg(Color::Gray))
+        .alignment(Alignment::Center);
+    frame.render_widget(instructions, instruction_area);
+}
+
+fn render_search_results(
+    list_state: &mut ratatui::widgets::ListState,
+    frame: &mut Frame,
+    list_area: Rect,
+    instruction_area: Rect,
+    results: &[SearchResult],
+    query: &str,
+) {
+    let items: Vec<ListItem> = results
+        .iter()
+        .map(|result| {
+            let mut spans = vec![Span::styled(result.title.clone(), Style::default())];
+            if let Some(year) = result.year {
+                spans.push(Span::styled(
+                    format!(" ({})", year),
+                    Style::default().fg(Color::Gray),
+                ));
+            }
+            ListItem::new(Line::from(spans))
+        })
+        .collect();
+
+    let list = List::new(items)
+        .block(
+            Block::default()
+                .title(format!(" Search results for '{}' ", query))
+                .title_alignment(Alignment::Center)
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Blue)),
+        )
+        .highlight_style(Style::default().add_modifier(Modifier::BOLD))
+        .highlight_symbol("\u{f178}  ")
+        .style(Style::default().fg(Color::White));
+
+    frame.render_stateful_widget(list, list_area, list_state);
+
+    let instructions = Paragraph::new(
+        "\u{f176} / \u{f175} or k / j: Navigate • Enter: Select • Backspace: Back • q/Esc: Quit",
+    )
+    .style(Style::default().fg(Color::Gray))
+    .alignment(Alignment::Center);
+    frame.render_widget(instructions, instruction_area);
+}
+
+fn render_episode_input(
+    frame: &mut Frame,
+    list_area: Rect,
+    instruction_area: Rect,
+    show: &SearchResult,
+    input: &str,
+) {
+    let is_valid = is_valid_episode_input(input);
+    let border_color = if is_valid { Color::Blue } else { Color::Red };
+
+    let episode_block = Block::default()
+        .title(format!(" Current episode for '{}' ", show.title))
+        .title_alignment(Alignment::Center)
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(border_color));
+
+    let episode_input = Paragraph::new(format!("Episode: {}", input))
+        .block(episode_block)
+        .style(Style::default().fg(Color::White));
+
+    frame.render_widget(episode_input, list_area);
+
+    let instructions = if is_valid {
+        "Enter episode number • Enter: Confirm • Backspace: Back • q/Esc: Quit"
+    } else {
+        "Enter a valid episode number • Backspace: Back • q/Esc: Quit"
+    };
+
+    let instruction_widget = Paragraph::new(instructions)
+        .style(Style::default().fg(Color::Gray))
+        .alignment(Alignment::Center);
+    frame.render_widget(instruction_widget, instruction_area);
+}

@@ -1,0 +1,176 @@
+use std::sync::mpsc;
+use std::thread;
+
+use crate::tracker::SearchResult;
+use crate::{player, torrent};
+
+use super::App;
+use super::events::UiEvent;
+use super::state::{AppState, StatusKind};
+
+pub trait Actions {
+    fn spawn_load_anime_data(
+        &self,
+        tx: mpsc::Sender<UiEvent>,
+        repaint: bool,
+    ) -> thread::JoinHandle<()>;
+    fn previous_item(&mut self);
+    fn next_item(&mut self);
+    fn can_interact_with_list(&self) -> bool;
+    fn quit(&mut self);
+    fn play_selected(&mut self);
+    fn perform_search(&mut self, query: &str) -> thread::JoinHandle<()>;
+    fn add_show_to_list(&mut self, show: &SearchResult, episode: u32);
+    fn navigate_list_up(&mut self, list_len: usize);
+    fn navigate_list_down(&mut self, list_len: usize);
+    fn select_search_result(&mut self, results: &[SearchResult]);
+}
+
+impl Actions for App {
+    fn spawn_load_anime_data(
+        &self,
+        tx: mpsc::Sender<UiEvent>,
+        repaint: bool,
+    ) -> thread::JoinHandle<()> {
+        let client = self.client.clone();
+        thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async {
+                let msg = match client.get_new_shows().await {
+                    Ok(shows) => {
+                        if repaint {
+                            UiEvent::LoadResult(Ok(shows))
+                        } else {
+                            UiEvent::DataUpdated(Ok(shows))
+                        }
+                    }
+                    Err(e) => UiEvent::LoadResult(Err(e.to_string())),
+                };
+                let _ = tx.send(msg);
+            });
+        })
+    }
+
+    fn previous_item(&mut self) {
+        if !self.can_interact_with_list() {
+            return;
+        }
+        self.navigate_list_up(self.items.len());
+    }
+
+    fn next_item(&mut self) {
+        if !self.can_interact_with_list() {
+            return;
+        }
+        self.navigate_list_down(self.items.len());
+    }
+
+    fn can_interact_with_list(&self) -> bool {
+        !self.items.is_empty() && matches!(self.state, AppState::Loaded)
+    }
+
+    fn quit(&mut self) {
+        self.running = false;
+    }
+
+    fn play_selected(&mut self) {
+        if !self.can_interact_with_list() {
+            return;
+        }
+
+        let selected = self.list_state.selected().unwrap_or(0);
+        let show = match self.items.get(selected) {
+            Some(s) => s.clone(),
+            None => return,
+        };
+
+        self.state = AppState::Status(StatusKind::FindingEpisode);
+        let tx = self.event_ch.0.clone();
+
+        thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async move {
+                let torrent_url = match torrent::find_torrent(&show) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        let _ = tx.send(UiEvent::Error(format!("Failed to find torrent: {}", e)));
+                        return;
+                    }
+                };
+
+                let _ = tx.send(UiEvent::SetStatus(StatusKind::PlayingEpisode));
+                match player::play_torrent_with_mpv(&show, &torrent_url, tx.clone()).await {
+                    Ok(_) => {
+                        let _ = tx.send(UiEvent::PlaybackDone);
+                    }
+                    Err(e) => {
+                        let _ = tx.send(UiEvent::Error(format!("Playback failed: {}", e)));
+                    }
+                }
+            })
+        });
+    }
+
+    fn perform_search(&mut self, query: &str) -> thread::JoinHandle<()> {
+        let client = self.client.clone();
+        let tx = self.event_ch.0.clone();
+        let query = query.to_string();
+        thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async {
+                let msg = match client.search_shows(query.clone()).await {
+                    Ok(res) => UiEvent::LoadSearchResult(Ok((query, res))),
+                    Err(e) => UiEvent::LoadSearchResult(Err(e.to_string())),
+                };
+                let _ = tx.send(msg);
+            })
+        })
+    }
+
+    fn add_show_to_list(&mut self, _show: &SearchResult, _episode: u32) {
+        self.state = AppState::Loading;
+        self.spawn_load_anime_data(self.event_ch.0.clone(), true);
+    }
+
+    fn navigate_list_up(&mut self, list_len: usize) {
+        if list_len == 0 {
+            return;
+        }
+        let selected = self.list_state.selected().unwrap_or(0);
+        if selected > 0 {
+            self.list_state.select(Some(selected - 1));
+        } else {
+            self.list_state.select(Some(list_len - 1));
+        }
+    }
+
+    fn navigate_list_down(&mut self, list_len: usize) {
+        if list_len == 0 {
+            return;
+        }
+        let selected = self.list_state.selected().unwrap_or(0);
+        if selected < list_len - 1 {
+            self.list_state.select(Some(selected + 1));
+        } else {
+            self.list_state.select(Some(0));
+        }
+    }
+
+    fn select_search_result(&mut self, results: &[SearchResult]) {
+        if results.is_empty() {
+            return;
+        }
+        let selected = self.list_state.selected().unwrap_or(0);
+        if let Some(show) = results.get(selected) {
+            self.state = AppState::AddingEpisodeInput(show.clone(), String::new());
+        }
+    }
+}
+
+// Additional helpers that don't need &mut self
+impl App {
+    #[allow(dead_code)]
+    pub(crate) fn is_valid_episode_input(input: &str) -> bool {
+        super::utils::is_valid_episode_input(input)
+    }
+}
