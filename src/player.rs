@@ -6,8 +6,8 @@ use crate::{Result, http, torrent};
 use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::Duration;
-use tokio::time::sleep;
 use tokio::process::Command;
+use tokio::time::sleep;
 
 /// End-to-end flow to add a torrent to the client, expose it over HTTP,
 /// play it with `mpv`, and cleanup once playback ends.
@@ -43,7 +43,7 @@ pub async fn play_torrent_with_mpv(
             .await
         {
             Ok(_) => {
-                let _ = tx_for_update.send(UiEvent::ProgressUpdated);
+                let _ = tx_for_update.send(UiEvent::ProgressUpdated(None));
             }
             Err(e) => {
                 let _ = tx_for_update.send(UiEvent::Error(format!(

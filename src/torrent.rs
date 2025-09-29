@@ -204,12 +204,17 @@ pub fn find_torrent(show: &Show) -> Result<String> {
 
 /// Async wrapper to download .torrent bytes without blocking the async runtime
 async fn torrent_bytes_from_link(link: &str) -> Result<Vec<u8>> {
-    let bytes = ureq::get(link)
-        .call()
-        .map_err(|e| Error::TorrentError(format!("Failed to fetch torrent data: {}", e)))?
-        .body_mut()
-        .read_to_vec()
-        .map_err(|e| Error::TorrentError(format!("Failed to store bytes: {}", e)))?;
+    let link = link.to_string();
+    let bytes = tokio::task::spawn_blocking(move || {
+        ureq::get(&link)
+            .call()
+            .map_err(|e| Error::TorrentError(format!("Failed to fetch torrent data: {}", e)))?
+            .body_mut()
+            .read_to_vec()
+            .map_err(|e| Error::TorrentError(format!("Failed to store bytes: {}", e)))
+    })
+    .await
+    .map_err(|e| Error::TorrentError(format!("Failed to join blocking fetch: {}", e)))??;
 
     Ok(bytes)
 }

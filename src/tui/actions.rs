@@ -1,5 +1,5 @@
 use std::sync::mpsc;
-use std::thread;
+use tokio::task::{self, JoinHandle};
 
 use crate::tracker::SearchResult;
 use crate::{player, torrent};
@@ -13,14 +13,14 @@ pub trait Actions {
         &self,
         tx: mpsc::Sender<UiEvent>,
         repaint: bool,
-    ) -> thread::JoinHandle<()>;
+    ) -> JoinHandle<()>;
     fn previous_item(&mut self);
     fn next_item(&mut self);
     fn can_interact_with_list(&self) -> bool;
     fn quit(&mut self);
     fn increase_watch_count(&mut self);
     fn play_selected(&mut self);
-    fn perform_search(&mut self, query: &str) -> thread::JoinHandle<()>;
+    fn perform_search(&mut self, query: &str) -> JoinHandle<()>;
     fn add_show_to_list(&mut self, show: &SearchResult, episode: u32);
     fn navigate_list_up(&mut self, list_len: usize);
     fn navigate_list_down(&mut self, list_len: usize);
@@ -32,23 +32,20 @@ impl Actions for App {
         &self,
         tx: mpsc::Sender<UiEvent>,
         repaint: bool,
-    ) -> thread::JoinHandle<()> {
+    ) -> JoinHandle<()> {
         let client = self.client.clone();
-        thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(async {
-                let msg = match client.get_new_shows().await {
-                    Ok(shows) => {
-                        if repaint {
-                            UiEvent::LoadResult(Ok(shows))
-                        } else {
-                            UiEvent::DataUpdated(Ok(shows))
-                        }
+        tokio::spawn(async move {
+            let msg = match client.get_new_shows().await {
+                Ok(shows) => {
+                    if repaint {
+                        UiEvent::LoadResult(Ok(shows))
+                    } else {
+                        UiEvent::DataUpdated(Ok(shows))
                     }
-                    Err(e) => UiEvent::LoadResult(Err(e.to_string())),
-                };
-                let _ = tx.send(msg);
-            });
+                }
+                Err(e) => UiEvent::LoadResult(Err(e.to_string())),
+            };
+            let _ = tx.send(msg);
         })
     }
 
@@ -83,27 +80,24 @@ impl Actions for App {
         };
         let tc = self.client.clone();
         let tx = self.event_ch.0.clone();
-        thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(async move {
-                let _ = tx.send(UiEvent::SetStatus(StatusKind::UpdatingList));
-                match tc
-                    .client
-                    .user()
-                    .update_media_list_progress(show.entry_id, show.progress + 1)
-                    .await
-                {
-                    Ok(_) => {
-                        let _ = tx.send(UiEvent::PlaybackDone);
-                    }
-                    Err(e) => {
-                        let _ = tx.send(UiEvent::Error(format!(
-                            "Error updating {}'s progress: {}",
-                            show.title, e
-                        )));
-                    }
+        tokio::spawn(async move {
+            let _ = tx.send(UiEvent::SetStatus(StatusKind::UpdatingList));
+            match tc
+                .client
+                .user()
+                .update_media_list_progress(show.entry_id, show.progress + 1)
+                .await
+            {
+                Ok(_) => {
+                    let _ = tx.send(UiEvent::ProgressUpdated(Some(AppState::Loaded)));
                 }
-            })
+                Err(e) => {
+                    let _ = tx.send(UiEvent::Error(format!(
+                        "Error updating {}'s progress: {}",
+                        show.title, e
+                    )));
+                }
+            }
         });
     }
     fn play_selected(&mut self) {
@@ -121,43 +115,51 @@ impl Actions for App {
         self.state = AppState::Status(StatusKind::FindingEpisode);
         let tx = self.event_ch.0.clone();
 
-        thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(async move {
-                let torrent_url = match torrent::find_torrent(&show) {
-                    Ok(u) => u,
-                    Err(e) => {
-                        let _ = tx.send(UiEvent::Error(format!("Failed to find torrent: {}", e)));
-                        return;
-                    }
-                };
-
-                let _ = tx.send(UiEvent::SetStatus(StatusKind::PlayingEpisode));
-                match player::play_torrent_with_mpv(&show, &torrent_url, tx.clone()).await {
-                    Ok(_) => {
-                        let _ = tx.send(UiEvent::PlaybackDone);
-                    }
-                    Err(e) => {
-                        let _ = tx.send(UiEvent::Error(format!("Playback failed: {}", e)));
-                    }
-                }
+        tokio::spawn(async move {
+            // Blocking network fetch; run it off the core threads.
+            let find_result = task::spawn_blocking({
+                let show_for_search = show.clone();
+                move || torrent::find_torrent(&show_for_search)
             })
+            .await;
+
+            let torrent_url = match find_result {
+                Ok(Ok(u)) => u,
+                Ok(Err(e)) => {
+                    let _ = tx.send(UiEvent::Error(format!("Failed to find torrent: {}", e)));
+                    return;
+                }
+                Err(join_err) => {
+                    let _ = tx.send(UiEvent::Error(format!(
+                        "Failed to join spawn_blocking task: {}",
+                        join_err
+                    )));
+                    return;
+                }
+            };
+
+            let _ = tx.send(UiEvent::SetStatus(StatusKind::PlayingEpisode));
+            match player::play_torrent_with_mpv(&show, &torrent_url, tx.clone()).await {
+                Ok(_) => {
+                    let _ = tx.send(UiEvent::PlaybackDone);
+                }
+                Err(e) => {
+                    let _ = tx.send(UiEvent::Error(format!("Playback failed: {}", e)));
+                }
+            }
         });
     }
 
-    fn perform_search(&mut self, query: &str) -> thread::JoinHandle<()> {
+    fn perform_search(&mut self, query: &str) -> JoinHandle<()> {
         let client = self.client.clone();
         let tx = self.event_ch.0.clone();
         let query = query.to_string();
-        thread::spawn(move || {
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(async {
-                let msg = match client.search_shows(query.clone()).await {
-                    Ok(res) => UiEvent::LoadSearchResult(Ok((query, res))),
-                    Err(e) => UiEvent::LoadSearchResult(Err(e.to_string())),
-                };
-                let _ = tx.send(msg);
-            })
+        tokio::spawn(async move {
+            let msg = match client.search_shows(query.clone()).await {
+                Ok(res) => UiEvent::LoadSearchResult(Ok((query, res))),
+                Err(e) => UiEvent::LoadSearchResult(Err(e.to_string())),
+            };
+            let _ = tx.send(msg);
         })
     }
 

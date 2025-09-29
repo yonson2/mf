@@ -1,5 +1,8 @@
 use super::state::StatusKind;
-use crate::tracker::{SearchResult, Show};
+use crate::{
+    tracker::{SearchResult, Show},
+    tui::AppState,
+};
 
 #[derive(Debug)]
 pub enum UiEvent {
@@ -17,7 +20,8 @@ pub enum UiEvent {
     /// Event to transition to the main list after playing an episode.
     PlaybackDone,
     /// Event to trigger an update of the user's current list.
-    ProgressUpdated,
+    /// Optionally sets the state to a new one.
+    ProgressUpdated(Option<AppState>),
     /// When an error happens, displays it to the user.
     Error(String),
 }

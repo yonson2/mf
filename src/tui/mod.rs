@@ -99,7 +99,10 @@ impl App {
                     UiEvent::PlaybackDone => {
                         self.state = AppState::Loaded;
                     }
-                    UiEvent::ProgressUpdated => {
+                    UiEvent::ProgressUpdated(new_state) => {
+                        if let Some(state) = new_state {
+                            self.state = state
+                        }
                         self.spawn_load_anime_data(self.event_ch.0.clone(), false);
                     }
                     UiEvent::Error(e) => self.state = AppState::Error(e),
