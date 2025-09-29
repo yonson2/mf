@@ -17,26 +17,47 @@ enum Commands {
     /// Starts the program in add mode, making it so the
     /// user can add new shows to their watchlist
     Add,
+    /// Manage configuration file
+    Config {
+        /// Print the configuration file path
+        #[arg(long)]
+        path: bool,
+    },
 }
 
 #[tokio::main]
 async fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
-    Config::check_auth()?;
     let cli = Cli::parse();
 
-    let terminal = ratatui::init();
     match cli.command {
         Some(cmd) => match cmd {
             Commands::Add => {
+                Config::check_auth()?;
+                let terminal = ratatui::init();
                 let result = App::new_with_state(AppState::AddingSearchInput(String::new()))
                     .run(terminal)
                     .await;
                 ratatui::restore();
                 result
             }
+            Commands::Config { path } => {
+                // Ensure config file exists
+                let cfg = Config::load()?;
+                cfg.save()?;
+
+                let path_buf = confy::get_configuration_file_path("mf2", None)?;
+                if path {
+                    println!("{}", path_buf.display());
+                } else {
+                    edit::edit_file(&path_buf)?;
+                }
+                Ok(())
+            }
         },
         None => {
+            Config::check_auth()?;
+            let terminal = ratatui::init();
             let result = App::new().run(terminal).await;
             ratatui::restore();
             result
