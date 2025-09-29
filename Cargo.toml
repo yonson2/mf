@@ -1,9 +1,9 @@
 [package]
 name = "mf2"
-version = "0.1.6"
+version = "0.1.7"
 description = "a minimal anime tracker"
 authors = ["Peter <s@pramos.me>"]
-license = "MIT"
+license = "AGPL-3.0-only"
 edition = "2024"
 autobins = false
 
