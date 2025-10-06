@@ -23,8 +23,36 @@ struct NyaaChannel {
 struct NyaaItem {
     title: Option<String>,
     link: String,
-    #[serde(rename = "seeders", default)]
+    #[serde(rename = "nyaa:seeders", default)]
     seeders: u32,
+    #[serde(rename = "nyaa:leechers", default)]
+    leechers: u32,
+    #[serde(rename = "nyaa:downloads", default)]
+    downloads: u32,
+    #[serde(rename = "nyaa:trusted")]
+    trusted: Option<String>,
+    #[serde(rename = "nyaa:remake")]
+    remake: Option<String>,
+}
+
+impl NyaaItem {
+    fn is_trusted(&self) -> bool {
+        self.trusted
+            .as_deref()
+            .map(|value| value.eq_ignore_ascii_case("yes"))
+            .unwrap_or(false)
+    }
+
+    fn is_remake(&self) -> bool {
+        self.remake
+            .as_deref()
+            .map(|value| value.eq_ignore_ascii_case("yes"))
+            .unwrap_or(false)
+    }
+
+    fn score(&self) -> (u32, bool, bool) {
+        (self.seeders, self.is_trusted(), !self.is_remake())
+    }
 }
 
 #[derive(Clone)]
@@ -190,13 +218,16 @@ pub async fn find_torrent(show: &Show) -> Result<String> {
         .channel
         .item
         .iter()
-        .max_by_key(|item| item.seeders)
+        .max_by_key(|item| item.score())
         .unwrap(); // Safe because we checked is_empty above
 
     info!(
-        "Found torrent: '{}' with {} seeders",
+        "Found torrent: '{}' with {} seeders (trusted={}, remake={}, downloads={})",
         best_item.title.as_deref().unwrap_or("No title"),
-        best_item.seeders
+        best_item.seeders,
+        best_item.is_trusted(),
+        best_item.is_remake(),
+        best_item.downloads
     );
 
     Ok(best_item.link.clone())
