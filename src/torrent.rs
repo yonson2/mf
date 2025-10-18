@@ -7,7 +7,7 @@ use librqbit::{
     TorrentStatsState,
 };
 use serde::Deserialize;
-use tracing::{info, warn};
+use tracing::{debug, warn};
 
 #[derive(Debug, Deserialize)]
 struct NyaaRss {
@@ -25,8 +25,8 @@ struct NyaaItem {
     link: String,
     #[serde(rename = "nyaa:seeders", default)]
     seeders: u32,
-    #[serde(rename = "nyaa:leechers", default)]
-    leechers: u32,
+    // #[serde(rename = "nyaa:leechers", default)]
+    // leechers: u32,
     #[serde(rename = "nyaa:downloads", default)]
     downloads: u32,
     #[serde(rename = "nyaa:trusted")]
@@ -130,7 +130,7 @@ pub async fn download_torrent(link: &str) -> Result<TorrentStream> {
         .map(|(i, d)| (i, d.len))
         .ok_or_else(|| Error::TorrentError("no file found".to_string()))?;
 
-    info!(
+    debug!(
         "Torrent: {}, selected largest file index={} size={} bytes",
         name, file_id, largest_len
     );
@@ -186,7 +186,7 @@ pub async fn download_torrent(link: &str) -> Result<TorrentStream> {
 ///  episode we haven't yet seen in a `Show`
 pub async fn find_torrent(show: &Show) -> Result<String> {
     let next_episode = show.progress + 1;
-    let query = format!("{} {} 1080p", show.title, next_episode);
+    let query = format!("{} {:02} 1080p", show.title, next_episode);
     let encoded_query = urlencoding::encode(&query);
 
     let url = format!(
@@ -194,7 +194,7 @@ pub async fn find_torrent(show: &Show) -> Result<String> {
         encoded_query
     );
 
-    info!("Searching nyaa.si for: {}", query);
+    debug!("Searching nyaa.si for: {}", query);
 
     let xml_content = reqwest::get(&url)
         .await
@@ -221,7 +221,7 @@ pub async fn find_torrent(show: &Show) -> Result<String> {
         .max_by_key(|item| item.score())
         .unwrap(); // Safe because we checked is_empty above
 
-    info!(
+    debug!(
         "Found torrent: '{}' with {} seeders (trusted={}, remake={}, downloads={})",
         best_item.title.as_deref().unwrap_or("No title"),
         best_item.seeders,
