@@ -35,23 +35,49 @@ struct NyaaItem {
     remake: Option<String>,
 }
 
-impl NyaaItem {
-    fn is_trusted(&self) -> bool {
-        self.trusted
-            .as_deref()
-            .map(|value| value.eq_ignore_ascii_case("yes"))
-            .unwrap_or(false)
-    }
+#[derive(Debug, Clone)]
+pub struct TorrentResult {
+    pub title: String,
+    pub link: String,
+    pub seeders: u32,
+    pub downloads: u32,
+    pub trusted: bool,
+    pub remake: bool,
+}
 
-    fn is_remake(&self) -> bool {
-        self.remake
-            .as_deref()
-            .map(|value| value.eq_ignore_ascii_case("yes"))
-            .unwrap_or(false)
-    }
-
+impl TorrentResult {
     fn score(&self) -> (u32, bool, bool) {
-        (self.seeders, self.is_trusted(), !self.is_remake())
+        (self.seeders, self.trusted, !self.remake)
+    }
+}
+
+impl From<NyaaItem> for TorrentResult {
+    fn from(value: NyaaItem) -> Self {
+        let NyaaItem {
+            title,
+            link,
+            seeders,
+            downloads,
+            trusted,
+            remake,
+        } = value;
+        let resolved_title = title.unwrap_or_else(|| link.clone());
+        let trusted_flag = trusted
+            .as_deref()
+            .map(|v| v.eq_ignore_ascii_case("yes"))
+            .unwrap_or(false);
+        let remake_flag = remake
+            .as_deref()
+            .map(|v| v.eq_ignore_ascii_case("yes"))
+            .unwrap_or(false);
+        Self {
+            title: resolved_title,
+            link,
+            seeders,
+            downloads,
+            trusted: trusted_flag,
+            remake: remake_flag,
+        }
     }
 }
 
@@ -182,9 +208,12 @@ pub async fn download_torrent(link: &str) -> Result<TorrentStream> {
     })
 }
 
-/// `find_torrent` tries to find a torrent link from `nyaa` for the next
-///  episode we haven't yet seen in a `Show`
-pub async fn find_torrent(show: &Show) -> Result<String> {
+fn sort_torrents(results: &mut [TorrentResult]) {
+    results.sort_by(|a, b| b.score().cmp(&a.score()));
+}
+
+/// Searches torrents for the next episode of the provided show sorted by score.
+pub async fn search_torrents(show: &Show) -> Result<Vec<TorrentResult>> {
     let next_episode = show.progress + 1;
     let query = format!("{} {:02} 1080p", show.title, next_episode);
     let encoded_query = urlencoding::encode(&query);
@@ -213,24 +242,47 @@ pub async fn find_torrent(show: &Show) -> Result<String> {
         )));
     }
 
-    // Find the item with the highest seeders
-    let best_item = rss
-        .channel
-        .item
-        .iter()
-        .max_by_key(|item| item.score())
-        .unwrap(); // Safe because we checked is_empty above
+    let mut results: Vec<TorrentResult> = rss.channel.item.into_iter().map(Into::into).collect();
+    sort_torrents(&mut results);
+
+    debug!(
+        "Found {} torrents for '{}' episode {}",
+        results.len(),
+        show.title,
+        next_episode
+    );
+
+    Ok(results)
+}
+
+/// `find_torrent` tries to find a torrent link from `nyaa` for the next
+/// episode we haven't yet seen in a `Show`
+pub async fn find_torrent(show: &Show) -> Result<String> {
+    let TorrentResult {
+        link,
+        title,
+        seeders,
+        trusted,
+        remake,
+        downloads,
+    } = search_torrents(show)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            Error::TorrentError(format!(
+                "Couldn't find torrent for show: {}, episode: {}",
+                show.title,
+                show.progress + 1
+            ))
+        })?;
 
     debug!(
         "Found torrent: '{}' with {} seeders (trusted={}, remake={}, downloads={})",
-        best_item.title.as_deref().unwrap_or("No title"),
-        best_item.seeders,
-        best_item.is_trusted(),
-        best_item.is_remake(),
-        best_item.downloads
+        title, seeders, trusted, remake, downloads
     );
 
-    Ok(best_item.link.clone())
+    Ok(link)
 }
 
 /// Async wrapper to download .torrent bytes without blocking the async runtime

@@ -1,5 +1,6 @@
 use super::state::StatusKind;
 use crate::{
+    torrent::TorrentResult,
     tracker::{SearchResult, Show},
     tui::AppState,
 };
@@ -17,6 +18,8 @@ pub enum UiEvent {
     /// `SetStatus` changes the view of the screen while the user is playing an episode
     /// (finding, playing, etc...)
     SetStatus(StatusKind),
+    /// Torrent search completed, allowing the user to choose a specific result.
+    LoadTorrentResults(std::result::Result<(Show, Vec<TorrentResult>), String>),
     /// Event to transition to the main list after playing an episode.
     PlaybackDone,
     /// Event to trigger an update of the user's current list.

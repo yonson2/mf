@@ -1,4 +1,7 @@
-use crate::tracker::SearchResult;
+use crate::{
+    torrent::TorrentResult,
+    tracker::{SearchResult, Show},
+};
 
 #[derive(Debug, Clone, Copy)]
 pub enum StatusKind {
@@ -16,6 +19,7 @@ pub enum AppState {
     AddingEpisodeInput(SearchResult, String),
     Loading,
     Loaded,
+    SelectingTorrent(Show, Vec<TorrentResult>),
     Status(StatusKind),
     Error(String),
 }

@@ -6,7 +6,10 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, Paragraph},
 };
 
-use crate::tracker::SearchResult;
+use crate::{
+    torrent::TorrentResult,
+    tracker::{SearchResult, Show},
+};
 
 use super::App;
 use super::state::{AppState, StatusKind};
@@ -72,6 +75,12 @@ impl RenderView for App {
             }
             AppState::AddingSearchInput(_) => 3,
             AppState::AddingEpisodeInput(_, _) => 3,
+            AppState::SelectingTorrent(_, results) => {
+                let available_width = content_width.saturating_sub(2) as usize;
+                let summaries: Vec<String> = results.iter().map(format_torrent_summary).collect();
+                let summary_refs: Vec<&str> = summaries.iter().map(|s| s.as_str()).collect();
+                calculate_wrapped_height(&summary_refs, available_width) + 2
+            }
             AppState::Loading => 1,
             AppState::Status(_) => 1,
             AppState::Error(_) => 5,
@@ -101,6 +110,19 @@ impl RenderView for App {
             }
             AppState::AddingEpisodeInput(show, input) => {
                 render_episode_input(frame, list_area, instruction_area, show, input);
+                return;
+            }
+            AppState::SelectingTorrent(show, results) => {
+                let show_clone = show.clone();
+                let results_clone = results.clone();
+                render_torrent_selection(
+                    &mut self.list_state,
+                    frame,
+                    list_area,
+                    instruction_area,
+                    &show_clone,
+                    &results_clone,
+                );
                 return;
             }
             AppState::Loading => {
@@ -187,10 +209,11 @@ impl RenderView for App {
 
         frame.render_stateful_widget(list, list_area, &mut self.list_state);
 
-        let instructions =
-            Paragraph::new("\u{f176} / \u{f175} or k / j: Navigate  Enter: Play  q/Esc: Quit")
-                .style(Style::default().fg(Color::Gray))
-                .alignment(Alignment::Center);
+        let instructions = Paragraph::new(
+            "\u{f176} / \u{f175} or k / j: Navigate  Enter: Choose torrent  q/Esc: Quit",
+        )
+        .style(Style::default().fg(Color::Gray))
+        .alignment(Alignment::Center);
 
         frame.render_widget(instructions, instruction_area);
     }
@@ -259,6 +282,74 @@ fn render_search_results(
     frame.render_widget(instructions, instruction_area);
 }
 
+fn render_torrent_selection(
+    list_state: &mut ratatui::widgets::ListState,
+    frame: &mut Frame,
+    list_area: Rect,
+    instruction_area: Rect,
+    show: &Show,
+    results: &[TorrentResult],
+) {
+    let available_width = list_area.width.saturating_sub(2) as usize;
+    let items: Vec<ListItem> = results
+        .iter()
+        .map(|result| {
+            let mut spans = Vec::new();
+            if result.trusted {
+                spans.push(Span::styled(
+                    "[Trusted] ",
+                    Style::default()
+                        .fg(Color::Green)
+                        .add_modifier(Modifier::BOLD),
+                ));
+            }
+            if result.remake {
+                spans.push(Span::styled(
+                    "[Remake] ",
+                    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+                ));
+            }
+
+            spans.push(Span::styled(result.title.clone(), Style::default()));
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(
+                format!("{} seeders", result.seeders),
+                Style::default().fg(Color::Yellow),
+            ));
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(
+                format!("{} downloads", result.downloads),
+                Style::default().fg(Color::Gray),
+            ));
+
+            let line = Line::from(spans);
+            let wrapped_text = wrap_line(&line, available_width);
+            ListItem::new(wrapped_text)
+        })
+        .collect();
+
+    let list = List::new(items)
+        .block(
+            Block::default()
+                .title(format!(" Torrents for '{}' ", show.title))
+                .title_alignment(Alignment::Center)
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Blue)),
+        )
+        .highlight_style(Style::default().add_modifier(Modifier::BOLD))
+        .highlight_symbol("\u{f178}  ")
+        .style(Style::default().fg(Color::White));
+
+    frame.render_stateful_widget(list, list_area, list_state);
+
+    let instructions = Paragraph::new(
+        "\u{f176} / \u{f175} or k / j: Navigate • Enter: Stream • Backspace: Back • q/Esc: Quit",
+    )
+    .style(Style::default().fg(Color::Gray))
+    .alignment(Alignment::Center);
+    frame.render_widget(instructions, instruction_area);
+}
+
 fn render_episode_input(
     frame: &mut Frame,
     list_area: Rect,
@@ -291,4 +382,18 @@ fn render_episode_input(
         .style(Style::default().fg(Color::Gray))
         .alignment(Alignment::Center);
     frame.render_widget(instruction_widget, instruction_area);
+}
+
+fn format_torrent_summary(result: &TorrentResult) -> String {
+    let mut sections = Vec::new();
+    if result.trusted {
+        sections.push("Trusted".to_string());
+    }
+    if result.remake {
+        sections.push("Remake".to_string());
+    }
+    sections.push(result.title.clone());
+    sections.push(format!("{} seeders", result.seeders));
+    sections.push(format!("{} downloads", result.downloads));
+    sections.join(" ")
 }

@@ -1,7 +1,10 @@
 use color_eyre::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::tracker::SearchResult;
+use crate::{
+    torrent::TorrentResult,
+    tracker::{SearchResult, Show},
+};
 
 use super::App;
 use super::actions::Actions;
@@ -33,6 +36,9 @@ impl HandleInput for App {
             }
             AppState::AddingEpisodeInput(show, input) => {
                 handle_episode_input_keys(self, key, &show, &input);
+            }
+            AppState::SelectingTorrent(show, results) => {
+                handle_torrent_selection_keys(self, key, &show, &results);
             }
             _ => {
                 if handle_quit_keys(key) {
@@ -137,6 +143,40 @@ fn handle_episode_input_keys(app: &mut App, key: KeyEvent, show: &SearchResult, 
             let mut new_input = input.to_string();
             new_input.push(c);
             app.set_state(AppState::AddingEpisodeInput(show.clone(), new_input));
+        }
+        _ => {}
+    }
+}
+
+fn handle_torrent_selection_keys(
+    app: &mut App,
+    key: KeyEvent,
+    show: &Show,
+    results: &[TorrentResult],
+) {
+    if handle_quit_keys(key) {
+        app.quit();
+        return;
+    }
+
+    match key.code {
+        KeyCode::Backspace | KeyCode::Char('h') => {
+            app.cancel_torrent_selection();
+        }
+        KeyCode::Up | KeyCode::Char('k') => {
+            app.navigate_list_up(results.len());
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            app.navigate_list_down(results.len());
+        }
+        KeyCode::Enter => {
+            if results.is_empty() {
+                return;
+            }
+            let selected = app.list_state.selected().unwrap_or(0);
+            if let Some(torrent) = results.get(selected) {
+                app.play_torrent_choice(show.clone(), torrent.clone());
+            }
         }
         _ => {}
     }

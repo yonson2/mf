@@ -30,6 +30,7 @@ pub struct App {
     state: AppState,
     client: TrackerClient,
     event_ch: (mpsc::Sender<UiEvent>, mpsc::Receiver<UiEvent>),
+    previous_main_selection: Option<usize>,
 }
 
 impl Default for App {
@@ -44,6 +45,7 @@ impl Default for App {
             state: AppState::Loading,
             event_ch: mpsc::channel::<UiEvent>(),
             client: TrackerClient::new(cfg.anilist_api_key),
+            previous_main_selection: None,
         }
     }
 }
@@ -96,7 +98,29 @@ impl App {
                         Err(e) => self.state = AppState::Error(e),
                     },
                     UiEvent::SetStatus(st) => self.state = AppState::Status(st),
+                    UiEvent::LoadTorrentResults(res) => match res {
+                        Ok((show, results)) => {
+                            if results.is_empty() {
+                                self.restore_main_selection();
+                                self.state = AppState::Error(format!(
+                                    "No torrents found for {}",
+                                    show.title
+                                ));
+                            } else {
+                                if self.previous_main_selection.is_none() {
+                                    self.previous_main_selection = self.list_state.selected();
+                                }
+                                self.list_state.select(Some(0));
+                                self.state = AppState::SelectingTorrent(show, results);
+                            }
+                        }
+                        Err(e) => {
+                            self.restore_main_selection();
+                            self.state = AppState::Error(e);
+                        }
+                    },
                     UiEvent::PlaybackDone => {
+                        self.restore_main_selection();
                         self.state = AppState::Loaded;
                     }
                     UiEvent::ProgressUpdated(new_state) => {
@@ -105,7 +129,10 @@ impl App {
                         }
                         self.spawn_load_anime_data(self.event_ch.0.clone(), false);
                     }
-                    UiEvent::Error(e) => self.state = AppState::Error(e),
+                    UiEvent::Error(e) => {
+                        self.restore_main_selection();
+                        self.state = AppState::Error(e);
+                    }
                 }
             }
 
@@ -117,5 +144,13 @@ impl App {
         }
 
         Ok(())
+    }
+}
+
+impl App {
+    pub(super) fn restore_main_selection(&mut self) {
+        if let Some(index) = self.previous_main_selection.take() {
+            self.list_state.select(Some(index));
+        }
     }
 }

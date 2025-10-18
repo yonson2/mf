@@ -1,8 +1,11 @@
 use std::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::tracker::SearchResult;
-use crate::{player, torrent};
+use crate::{
+    player,
+    torrent::{self, TorrentResult},
+    tracker::{SearchResult, Show},
+};
 
 use super::App;
 use super::events::UiEvent;
@@ -21,6 +24,8 @@ pub trait Actions {
     fn navigate_list_up(&mut self, list_len: usize);
     fn navigate_list_down(&mut self, list_len: usize);
     fn select_search_result(&mut self, results: &[SearchResult]);
+    fn play_torrent_choice(&mut self, show: Show, torrent: TorrentResult);
+    fn cancel_torrent_selection(&mut self);
 }
 
 impl Actions for App {
@@ -104,20 +109,28 @@ impl Actions for App {
             return;
         };
 
+        self.previous_main_selection = Some(selected);
         self.state = AppState::Status(StatusKind::FindingEpisode);
         let tx = self.event_ch.0.clone();
 
         tokio::spawn(async move {
-            let torrent_url = match torrent::find_torrent(&show).await {
-                Ok(u) => u,
+            let msg = match torrent::search_torrents(&show).await {
+                Ok(results) => UiEvent::LoadTorrentResults(Ok((show, results))),
                 Err(e) => {
-                    let _ = tx.send(UiEvent::Error(format!("Failed to find torrent: {}", e)));
-                    return;
+                    UiEvent::LoadTorrentResults(Err(format!("Failed to find torrent: {}", e)))
                 }
             };
+            let _ = tx.send(msg);
+        });
+    }
 
+    fn play_torrent_choice(&mut self, show: Show, torrent: TorrentResult) {
+        self.state = AppState::Status(StatusKind::PlayingEpisode);
+        let tx = self.event_ch.0.clone();
+
+        tokio::spawn(async move {
             let _ = tx.send(UiEvent::SetStatus(StatusKind::PlayingEpisode));
-            match player::play_torrent_with_mpv(&show, &torrent_url, tx.clone()).await {
+            match player::play_torrent_with_mpv(&show, &torrent.link, tx.clone()).await {
                 Ok(_) => {
                     let _ = tx.send(UiEvent::PlaybackDone);
                 }
@@ -126,6 +139,11 @@ impl Actions for App {
                 }
             }
         });
+    }
+
+    fn cancel_torrent_selection(&mut self) {
+        self.restore_main_selection();
+        self.state = AppState::Loaded;
     }
 
     fn perform_search(&mut self, query: &str) -> JoinHandle<()> {
