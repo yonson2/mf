@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use mf2::{
     config::Config,
+    torrent::DownloadsCleanupGuard,
     tui::{App, AppState},
 };
 
@@ -39,6 +40,7 @@ enum Commands {
 #[tokio::main]
 async fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
+    let _downloads_cleanup = DownloadsCleanupGuard::new();
     let cli = Cli::parse();
 
     match cli.command {

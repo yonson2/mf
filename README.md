@@ -25,7 +25,3 @@ It currently supports tracking via [AniList](https://anilist.co/). An AniList ac
 - Play selected: `Enter`
 - Manually increase progress of a show: `+`
 - Quit: `q`, `Esc`, or `Ctrl-C`
-
-## TODO
-
-- Delete downloads on program exit (currently only on `mpv` exit)

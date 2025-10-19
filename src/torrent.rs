@@ -343,6 +343,50 @@ pub async fn shutdown_stream(stream: &TorrentStream) {
     stream.session.stop().await;
 }
 
+/// Deletes the entire downloads directory used by mf.
+pub fn cleanup_all_downloads() -> Result<()> {
+    let root = downloads_root_dir();
+    if !root.exists() {
+        return Ok(());
+    }
+
+    if root.is_dir() {
+        std::fs::remove_dir_all(&root).map_err(|e| {
+            Error::TorrentError(format!(
+                "Failed to delete downloads directory {}: {}",
+                root.display(),
+                e
+            ))
+        })?;
+    } else {
+        std::fs::remove_file(&root).map_err(|e| {
+            Error::TorrentError(format!(
+                "Failed to delete downloads file {}: {}",
+                root.display(),
+                e
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// RAII helper to ensure downloads are removed when the application exits.
+pub struct DownloadsCleanupGuard;
+
+impl DownloadsCleanupGuard {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Drop for DownloadsCleanupGuard {
+    fn drop(&mut self) {
+        if let Err(e) = cleanup_all_downloads() {
+            warn!("Failed to cleanup downloads on exit: {}", e);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use anyhow::Context;
