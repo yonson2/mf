@@ -16,47 +16,62 @@ use tokio_util::io::ReaderStream;
 use tracing::{info, warn};
 use urlencoding::encode;
 
-pub async fn start_http_server(
-    stream: TorrentStream,
-) -> crate::Result<(String, JoinHandle<Result<(), std::io::Error>>)> {
-    {
-        let api = stream.torrent_api.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                match api.api_stats_v1(stream.torrent_id.into()) {
-                    Ok(s) => {
-                        let (dl_mbps, ul_mbps, remaining) = if let Some(live) = &s.live {
-                            (
-                                live.download_speed.mbps,
-                                live.upload_speed.mbps,
-                                live.time_remaining.as_ref().map(|d| d.to_string()),
-                            )
-                        } else {
-                            (0.0, 0.0, None)
-                        };
-                        let progress_pct = if s.total_bytes > 0 {
-                            (s.progress_bytes as f64) * 100.0 / (s.total_bytes as f64)
-                        } else {
-                            0.0
-                        };
-                        info!(
-                            "state={:?} progress={:.2}% dl={:.2} Mbps ul={:.2} Mbps finished={} remaining={}",
-                            s.state,
-                            progress_pct,
-                            dl_mbps,
-                            ul_mbps,
-                            s.finished,
-                            remaining.as_deref().unwrap_or("-"),
-                        );
-                    }
-                    Err(e) => {
-                        warn!("stats fetch error: {e}");
-                    }
+pub struct HttpServerHandle {
+    server: JoinHandle<Result<(), std::io::Error>>,
+    stats: JoinHandle<()>,
+}
+
+impl HttpServerHandle {
+    pub fn abort(&self) {
+        self.server.abort();
+        self.stats.abort();
+    }
+}
+
+impl Drop for HttpServerHandle {
+    fn drop(&mut self) {
+        self.abort();
+    }
+}
+
+pub async fn start_http_server(stream: TorrentStream) -> crate::Result<(String, HttpServerHandle)> {
+    let stats_stream = stream.clone();
+    let stats_handle = tokio::spawn(async move {
+        let api = stats_stream.torrent_api.clone();
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            match api.api_stats_v1(stats_stream.torrent_id.into()) {
+                Ok(s) => {
+                    let (dl_mbps, ul_mbps, remaining) = if let Some(live) = &s.live {
+                        (
+                            live.download_speed.mbps,
+                            live.upload_speed.mbps,
+                            live.time_remaining.as_ref().map(|d| d.to_string()),
+                        )
+                    } else {
+                        (0.0, 0.0, None)
+                    };
+                    let progress_pct = if s.total_bytes > 0 {
+                        (s.progress_bytes as f64) * 100.0 / (s.total_bytes as f64)
+                    } else {
+                        0.0
+                    };
+                    info!(
+                        "state={:?} progress={:.2}% dl={:.2} Mbps ul={:.2} Mbps finished={} remaining={}",
+                        s.state,
+                        progress_pct,
+                        dl_mbps,
+                        ul_mbps,
+                        s.finished,
+                        remaining.as_deref().unwrap_or("-"),
+                    );
+                }
+                Err(e) => {
+                    warn!("stats fetch error: {e}");
                 }
             }
-        });
-    }
+        }
+    });
     // Start Axum HTTP server exposing GET /stream with filename
     let encoded_filename = encode(&stream.torrent_name);
     let app = Router::new()
@@ -72,7 +87,13 @@ pub async fn start_http_server(
     let handle = tokio::spawn(async move { axum::serve(listener, app).await });
     tokio::time::sleep(Duration::from_millis(100)).await;
 
-    Ok((url, handle))
+    Ok((
+        url,
+        HttpServerHandle {
+            server: handle,
+            stats: stats_handle,
+        },
+    ))
 }
 
 async fn stream_handler(

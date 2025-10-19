@@ -66,6 +66,9 @@ pub async fn play_torrent_with_mpv(
     // Stop the HTTP server
     server_handle.abort();
 
+    // Shut down the torrent session gracefully to release resources
+    torrent::shutdown_stream(&stream).await;
+
     // Cleanup any downloaded files
     torrent::cleanup_download(&stream)
 }

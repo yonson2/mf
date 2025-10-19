@@ -1,4 +1,4 @@
-use std::{fmt, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 
 use crate::{Error, Result, tracker::Show};
 
@@ -87,6 +87,7 @@ pub struct TorrentStream {
     pub file_id: usize,
     pub torrent_api: librqbit::Api,
     pub torrent_name: String,
+    session: Arc<Session>,
 }
 
 impl fmt::Debug for TorrentStream {
@@ -96,6 +97,7 @@ impl fmt::Debug for TorrentStream {
             .field("file_id", &self.file_id)
             .field("torrent_name", &self.torrent_name)
             .field("file_api", &"<librqbit::Api>")
+            .field("session", &"<librqbit::Session>")
             .finish()
     }
 }
@@ -112,7 +114,7 @@ pub async fn download_torrent(link: &str) -> Result<TorrentStream> {
     // Create the session and Api
     let session = Session::new_with_opts(output_dir.clone().into(), SessionOptions::default())
         .await
-        .map_err(|_| Error::TorrentError("creating torrent session".to_string()))?;
+        .map_err(|e| Error::TorrentError(format!("creating torrent session: {e}")))?;
     let api = Api::new(session.clone(), None);
 
     // Fetch .torrent bytes (convert provider page link to direct download when needed)
@@ -205,6 +207,7 @@ pub async fn download_torrent(link: &str) -> Result<TorrentStream> {
         file_id,
         torrent_api: api,
         torrent_name: name,
+        session,
     })
 }
 
@@ -333,6 +336,11 @@ pub fn cleanup_download(stream: &TorrentStream) -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+/// Gracefully shuts down the torrent session associated with this stream.
+pub async fn shutdown_stream(stream: &TorrentStream) {
+    stream.session.stop().await;
 }
 
 #[cfg(test)]
