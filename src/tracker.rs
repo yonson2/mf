@@ -2,8 +2,8 @@ use crate::Result;
 use std::fmt::Display;
 
 use anilist_sdk::{
+    models::{self, Anime, MediaList, MediaListStatus, MediaStatus},
     AniListClient,
-    models::{self, Anime, MediaList, MediaStatus},
 };
 
 //TODO: do a trait so we can change providers if needed?
@@ -44,6 +44,22 @@ impl TrackerClient {
         let results = self.client.anime().search(&search, 1, 8).await?;
         Ok(results.into_iter().map(Into::into).collect())
     }
+
+    pub async fn update_show_progress(&self, media_id: i32, progress: i32) -> Result<()> {
+        self.client
+            .user()
+            .update_media_list_progress(media_id, progress)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn add_show_to_list(&self, media_id: i32) -> Result<()> {
+        self.client
+            .user()
+            .save_media_list_entry(media_id, MediaListStatus::Current)
+            .await?;
+        Ok(())
+    }
 }
 
 /// `Show` represents an anime being currently watched
@@ -51,6 +67,8 @@ impl TrackerClient {
 pub struct Show {
     /// the title of the show
     pub title: String,
+    /// the id of the media
+    pub media_id: i32,
     /// the id of the entry of the media list this show is coming from
     /// not to be confused with the id of the media.
     pub entry_id: i32,
@@ -103,6 +121,7 @@ impl From<MediaList> for Show {
         Show {
             title,
             entry_id,
+            media_id,
             progress,
             latest,
             status,

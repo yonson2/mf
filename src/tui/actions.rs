@@ -80,9 +80,7 @@ impl Actions for App {
         tokio::spawn(async move {
             let _ = tx.send(UiEvent::SetStatus(StatusKind::UpdatingList));
             match tc
-                .client
-                .user()
-                .update_media_list_progress(show.entry_id, show.progress + 1)
+                .update_show_progress(show.media_id, show.progress + 1)
                 .await
             {
                 Ok(_) => {
@@ -159,9 +157,25 @@ impl Actions for App {
         })
     }
 
-    fn add_show_to_list(&mut self, _show: &SearchResult, _episode: u32) {
-        self.state = AppState::Loading;
-        self.spawn_load_anime_data(self.event_ch.0.clone(), true);
+    fn add_show_to_list(&mut self, show: &SearchResult, _episode: u32) {
+        let client = self.client.clone();
+        let tx = self.event_ch.0.clone();
+        let show = show.clone();
+
+        self.state = AppState::Status(StatusKind::UpdatingList);
+
+        tokio::spawn(async move {
+            // TODO: Modify anilist_sdk to allow setting the episode count when adding a show
+            // For now, we just add the show with 0 progress
+            match client.add_show_to_list(show.id).await {
+                Ok(_) => {
+                    let _ = tx.send(UiEvent::ProgressUpdated(Some(AppState::Loaded)));
+                }
+                Err(e) => {
+                    let _ = tx.send(UiEvent::Error(format!("Failed to add show: {}", e)));
+                }
+            }
+        });
     }
 
     fn navigate_list_up(&mut self, list_len: usize) {
