@@ -80,7 +80,7 @@ impl Actions for App {
         tokio::spawn(async move {
             let _ = tx.send(UiEvent::SetStatus(StatusKind::UpdatingList));
             match tc
-                .update_show_progress(show.media_id, show.progress + 1)
+                .update_show_progress(show.entry_id, show.progress + 1)
                 .await
             {
                 Ok(_) => {
