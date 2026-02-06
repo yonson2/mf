@@ -40,6 +40,9 @@ impl HandleInput for App {
             AppState::SelectingTorrent(show, results) => {
                 handle_torrent_selection_keys(self, key, &show, &results);
             }
+            AppState::CustomLinkInput(show, input) => {
+                handle_custom_link_input_keys(self, key, &show, &input);
+            }
             _ => {
                 if handle_quit_keys(key) {
                     self.quit();
@@ -51,6 +54,7 @@ impl HandleInput for App {
                     KeyCode::Down | KeyCode::Char('j') => self.next_item(),
                     KeyCode::Enter => self.play_selected(),
                     KeyCode::Char('+') => self.increase_watch_count(),
+                    KeyCode::Char('c') => self.start_custom_link_input(),
                     _ => {}
                 }
             }
@@ -177,6 +181,35 @@ fn handle_torrent_selection_keys(
             if let Some(torrent) = results.get(selected) {
                 app.play_torrent_choice(show.clone(), torrent.clone());
             }
+        }
+        _ => {}
+    }
+}
+
+fn handle_custom_link_input_keys(app: &mut App, key: KeyEvent, show: &Show, input: &str) {
+    if handle_quit_keys(key) {
+        app.quit();
+        return;
+    }
+
+    match key.code {
+        KeyCode::Enter => {
+            if !input.is_empty() {
+                app.play_with_custom_link(show.clone(), input.to_string());
+            }
+        }
+        KeyCode::Backspace => {
+            let mut new_input = input.to_string();
+            if new_input.pop().is_none() {
+                app.cancel_custom_link_input();
+            } else {
+                app.set_state(AppState::CustomLinkInput(show.clone(), new_input));
+            }
+        }
+        KeyCode::Char(c) => {
+            let mut new_input = input.to_string();
+            new_input.push(c);
+            app.set_state(AppState::CustomLinkInput(show.clone(), new_input));
         }
         _ => {}
     }

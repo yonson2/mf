@@ -26,6 +26,9 @@ pub trait Actions {
     fn select_search_result(&mut self, results: &[SearchResult]);
     fn play_torrent_choice(&mut self, show: Show, torrent: TorrentResult);
     fn cancel_torrent_selection(&mut self);
+    fn start_custom_link_input(&mut self);
+    fn play_with_custom_link(&mut self, show: Show, link: String);
+    fn cancel_custom_link_input(&mut self);
 }
 
 impl Actions for App {
@@ -140,6 +143,42 @@ impl Actions for App {
     }
 
     fn cancel_torrent_selection(&mut self) {
+        self.restore_main_selection();
+        self.state = AppState::Loaded;
+    }
+
+    fn start_custom_link_input(&mut self) {
+        if !self.can_interact_with_list() {
+            return;
+        }
+        let Some(selected) = self.list_state.selected() else {
+            return;
+        };
+        let Some(show) = self.items.get(selected).cloned() else {
+            return;
+        };
+        self.previous_main_selection = Some(selected);
+        self.state = AppState::CustomLinkInput(show, String::new());
+    }
+
+    fn play_with_custom_link(&mut self, show: Show, link: String) {
+        self.state = AppState::Status(StatusKind::PlayingEpisode);
+        let tx = self.event_ch.0.clone();
+
+        tokio::spawn(async move {
+            let _ = tx.send(UiEvent::SetStatus(StatusKind::PlayingEpisode));
+            match player::play_torrent_with_mpv(&show, &link, tx.clone()).await {
+                Ok(_) => {
+                    let _ = tx.send(UiEvent::PlaybackDone);
+                }
+                Err(e) => {
+                    let _ = tx.send(UiEvent::Error(format!("Playback failed: {}", e)));
+                }
+            }
+        });
+    }
+
+    fn cancel_custom_link_input(&mut self) {
         self.restore_main_selection();
         self.state = AppState::Loaded;
     }

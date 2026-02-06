@@ -75,6 +75,7 @@ impl RenderView for App {
             }
             AppState::AddingSearchInput(_) => 3,
             AppState::AddingEpisodeInput(_, _) => 3,
+            AppState::CustomLinkInput(_, _) => 3,
             AppState::SelectingTorrent(_, results) => {
                 let available_width = content_width.saturating_sub(2) as usize;
                 let summaries: Vec<String> = results.iter().map(format_torrent_summary).collect();
@@ -110,6 +111,10 @@ impl RenderView for App {
             }
             AppState::AddingEpisodeInput(show, input) => {
                 render_episode_input(frame, list_area, instruction_area, show, input);
+                return;
+            }
+            AppState::CustomLinkInput(show, input) => {
+                render_custom_link_input(frame, list_area, instruction_area, show, input);
                 return;
             }
             AppState::SelectingTorrent(show, results) => {
@@ -210,7 +215,7 @@ impl RenderView for App {
         frame.render_stateful_widget(list, list_area, &mut self.list_state);
 
         let instructions = Paragraph::new(
-            "\u{f176} / \u{f175} or k / j: Navigate  Enter: Choose torrent  q/Esc: Quit",
+            "\u{f176}/\u{f175} or k/j: Navigate  Enter: Torrent  c: Custom link  q/Esc: Quit",
         )
         .style(Style::default().fg(Color::Gray))
         .alignment(Alignment::Center);
@@ -382,6 +387,31 @@ fn render_episode_input(
         .style(Style::default().fg(Color::Gray))
         .alignment(Alignment::Center);
     frame.render_widget(instruction_widget, instruction_area);
+}
+
+fn render_custom_link_input(
+    frame: &mut Frame,
+    list_area: Rect,
+    instruction_area: Rect,
+    show: &Show,
+    input: &str,
+) {
+    let link_block = Block::default()
+        .title(format!(" Torrent/magnet link for '{}' ep {} ", show.title, show.progress + 1))
+        .title_alignment(Alignment::Center)
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Blue));
+
+    let link_input = Paragraph::new(format!("> {}", input))
+        .block(link_block)
+        .style(Style::default().fg(Color::White));
+
+    frame.render_widget(link_input, list_area);
+
+    let instructions = Paragraph::new("Paste torrent/magnet link • Enter: Play • Backspace: Back • q/Esc: Quit")
+        .style(Style::default().fg(Color::Gray))
+        .alignment(Alignment::Center);
+    frame.render_widget(instructions, instruction_area);
 }
 
 fn format_torrent_summary(result: &TorrentResult) -> String {

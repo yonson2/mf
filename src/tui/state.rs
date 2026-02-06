@@ -20,6 +20,8 @@ pub enum AppState {
     Loading,
     Loaded,
     SelectingTorrent(Show, Vec<TorrentResult>),
+    // show, link input
+    CustomLinkInput(Show, String),
     Status(StatusKind),
     Error(String),
 }
