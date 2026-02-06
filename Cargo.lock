@@ -1873,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "mf2"
-version = "0.1.8"
+version = "1.0.0"
 dependencies = [
  "anilist_sdk",
  "anyhow",

@@ -22,6 +22,8 @@ It currently supports tracking via [AniList](https://anilist.co/). An AniList ac
 ### TUI keys
 
 - Navigation: `j`/`k` or arrow keys
-- Play selected: `Enter`
+- Play selected: `Enter` (shows torrent picker, select with `Enter`)
+- Play from custom link: `c`
+- Go back: `Backspace` or `h`
 - Manually increase progress of a show: `+`
 - Quit: `q`, `Esc`, or `Ctrl-C`
