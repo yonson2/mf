@@ -102,10 +102,9 @@ impl fmt::Debug for TorrentStream {
     }
 }
 
-/// `download_torrent` takes in a link to a torrent page/file, downloads the
-/// .torrent bytes, adds it to the session (using from_bytes), selects the
-/// largest file and starts downloading it. Returns a `TorrentStream` used by the
-/// HTTP server for streaming.
+/// `download_torrent` takes in a link to a torrent page/file or magnet URI,
+/// adds it to the session, selects the largest file and starts downloading it.
+/// Returns a `TorrentStream` used by the HTTP server for streaming.
 pub async fn download_torrent(link: &str) -> Result<TorrentStream> {
     // Output folder - always use OS temp directory
     let output_dir = downloads_root_dir().to_string_lossy().to_string();
@@ -117,13 +116,23 @@ pub async fn download_torrent(link: &str) -> Result<TorrentStream> {
         .map_err(|e| Error::TorrentError(format!("creating torrent session: {e}")))?;
     let api = Api::new(session.clone(), None);
 
-    // Fetch .torrent bytes (convert provider page link to direct download when needed)
-    let torrent_bytes = torrent_bytes_from_link(link).await?;
+    // Determine torrent source: magnet link or HTTP URL
+    let is_magnet = link.starts_with("magnet:");
+    let torrent_bytes = if is_magnet {
+        None
+    } else {
+        Some(torrent_bytes_from_link(link).await?)
+    };
 
     // Resolve metadata first to pick the largest file (list_only)
+    let add_torrent = if is_magnet {
+        AddTorrent::from_url(link)
+    } else {
+        AddTorrent::from_bytes(torrent_bytes.clone().unwrap())
+    };
     let list_only = session
         .add_torrent(
-            AddTorrent::from_bytes(torrent_bytes.clone()),
+            add_torrent,
             Some(AddTorrentOptions {
                 list_only: true,
                 ..Default::default()
@@ -164,9 +173,14 @@ pub async fn download_torrent(link: &str) -> Result<TorrentStream> {
     );
 
     // 2) Add the torrent for real
+    let add_torrent = if is_magnet {
+        AddTorrent::from_url(link)
+    } else {
+        AddTorrent::from_bytes(torrent_bytes.unwrap())
+    };
     let added = session
         .add_torrent(
-            AddTorrent::from_bytes(torrent_bytes),
+            add_torrent,
             Some(AddTorrentOptions {
                 paused: false,
                 overwrite: true,

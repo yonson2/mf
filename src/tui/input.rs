@@ -73,8 +73,20 @@ fn handle_quit_keys(key: KeyEvent) -> bool {
     )
 }
 
+/// Quit keys for text input modes - excludes 'q' so it can be typed
+fn handle_input_quit_keys(key: KeyEvent) -> bool {
+    matches!(
+        (key.modifiers, key.code),
+        (_, KeyCode::Esc)
+            | (
+                KeyModifiers::CONTROL,
+                KeyCode::Char('c') | KeyCode::Char('C')
+            )
+    )
+}
+
 fn handle_search_input_keys(app: &mut App, key: KeyEvent, input: &str) {
-    if handle_quit_keys(key) {
+    if handle_input_quit_keys(key) {
         app.quit();
         return;
     }
@@ -123,7 +135,7 @@ fn handle_search_results_keys(app: &mut App, key: KeyEvent, results: &[SearchRes
 }
 
 fn handle_episode_input_keys(app: &mut App, key: KeyEvent, show: &SearchResult, input: &str) {
-    if handle_quit_keys(key) {
+    if handle_input_quit_keys(key) {
         app.quit();
         return;
     }
@@ -187,7 +199,7 @@ fn handle_torrent_selection_keys(
 }
 
 fn handle_custom_link_input_keys(app: &mut App, key: KeyEvent, show: &Show, input: &str) {
-    if handle_quit_keys(key) {
+    if handle_input_quit_keys(key) {
         app.quit();
         return;
     }
