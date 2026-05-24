@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use mf2::{
     config::Config,
+    player,
     torrent::DownloadsCleanupGuard,
     tui::{App, AppState},
 };
@@ -35,6 +36,11 @@ enum Commands {
         #[arg(long)]
         path: bool,
     },
+    /// Play a torrent link or magnet URI directly (no AniList integration)
+    Play {
+        /// Torrent file URL, magnet link, or .torrent file path
+        link: String,
+    },
 }
 
 #[tokio::main]
@@ -65,6 +71,11 @@ async fn main() -> color_eyre::Result<()> {
                 } else {
                     edit::edit_file(&path_buf)?;
                 }
+                Ok(())
+            }
+            Commands::Play { link } => {
+                println!("Playing: {}", link);
+                player::play_torrent_raw(&link).await.map_err(|e| color_eyre::eyre::eyre!(e))?;
                 Ok(())
             }
         },

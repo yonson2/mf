@@ -33,6 +33,7 @@ async fn main() -> Result<()> {
 
     let show = Show {
         title: args.title,
+        media_id: 0,
         entry_id: 0,
         progress: args.progress,
         latest: args.latest.unwrap_or(args.progress),

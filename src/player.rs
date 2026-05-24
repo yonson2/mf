@@ -9,8 +9,40 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::time::sleep;
 
+/// Core playback flow: download torrent, start HTTP server, play with mpv,
+/// then clean up. No AniList integration.
+pub async fn play_torrent_raw(torrent_url: &str) -> Result<()> {
+    let stream = torrent::download_torrent(torrent_url).await?;
+
+    let (url, server_handle) = http::start_http_server(stream.clone()).await?;
+
+    // Launch mpv
+    let mut child = Command::new("mpv")
+        .arg(&url)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| crate::Error::TorrentError(format!("Failed to launch mpv: {}", e)))?;
+
+    // Wait for mpv to exit
+    let _status = child
+        .wait()
+        .await
+        .map_err(|e| crate::Error::TorrentError(format!("Failed to wait for mpv: {}", e)))?;
+
+    // Stop the HTTP server
+    server_handle.abort();
+
+    // Shut down the torrent session gracefully to release resources
+    torrent::shutdown_stream(&stream).await;
+
+    // Cleanup any downloaded files
+    torrent::cleanup_download(&stream)
+}
+
 /// End-to-end flow to add a torrent to the client, expose it over HTTP,
-/// play it with `mpv`, and cleanup once playback ends.
+/// play it with `mpv`, and cleanup once playback ends. Also schedules
+/// an AniList progress update after 5 minutes of playback.
 pub async fn play_torrent_with_mpv(
     show: &Show,
     torrent_url: &str,
