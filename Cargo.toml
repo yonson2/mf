@@ -28,6 +28,7 @@ anilist_sdk = { git = "https://github.com/yonson2/anilist_sdk" }
 reqwest = { version = "0.12.23", features = ["rustls-tls"] }
 serde-xml-rs = "0.8"
 clap = { version = "4.5.48", features = ["derive"] }
+rand = "0.9"
 
 [[bin]]
 name = "mf"

@@ -19,6 +19,10 @@ use mf2::{
 #[command(name = "mf", version, author)]
 #[command(about = "A minimal anime tracker")]
 struct Cli {
+    /// Play on a Google TV Streamer (needs adb and mpvNova)
+    #[arg(long, global = true)]
+    tv: bool,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -55,6 +59,7 @@ async fn main() -> color_eyre::Result<()> {
                 Config::check_auth()?;
                 let terminal = ratatui::init();
                 let result = App::new_with_state(AppState::AddingSearchInput(String::new()))
+                    .with_tv(cli.tv)
                     .run(terminal)
                     .await;
                 ratatui::restore();
@@ -75,14 +80,14 @@ async fn main() -> color_eyre::Result<()> {
             }
             Commands::Play { link } => {
                 println!("Playing: {}", link);
-                player::play_torrent_raw(&link).await.map_err(|e| color_eyre::eyre::eyre!(e))?;
+                player::play_torrent_raw(&link, cli.tv).await.map_err(|e| color_eyre::eyre::eyre!(e))?;
                 Ok(())
             }
         },
         None => {
             Config::check_auth()?;
             let terminal = ratatui::init();
-            let result = App::new().run(terminal).await;
+            let result = App::new().with_tv(cli.tv).run(terminal).await;
             ratatui::restore();
             result
         }

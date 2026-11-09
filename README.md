@@ -19,6 +19,18 @@ It currently supports tracking via [AniList](https://anilist.co/). An AniList ac
   - Edit: `mf config`
   - Show path: `mf config --path`
 
+### Watch on a Google TV Streamer
+
+Your computer downloads the torrent and the Streamer plays it, with full ASS subtitles. Both must be on the same network.
+
+Setup:
+
+1. Put `adb` in your `PATH`. Pair and connect to the Streamer with wireless debugging.
+2. Install [mpvNova](https://github.com/Laskco/mpvNova) on the Streamer.
+3. In mpvNova, go to Settings > Advanced. Turn off "Automatic decoder fallback" and set "Preferred decoder mode" to "HW - MediaCodec copy path". The default mode shows green areas around the video on this device.
+
+Run `mf --tv` or `mf play --tv <link>`. To stop, press Back twice on the remote, or press `q` in `mf` (`Ctrl-C` in `mf play`).
+
 ### TUI keys
 
 - Navigation: `j`/`k` or arrow keys

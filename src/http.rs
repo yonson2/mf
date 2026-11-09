@@ -1,4 +1,7 @@
-use std::{net::SocketAddr, time::Duration};
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    time::Duration,
+};
 
 use crate::torrent::TorrentStream;
 use axum::{
@@ -34,7 +37,11 @@ impl Drop for HttpServerHandle {
     }
 }
 
-pub async fn start_http_server(stream: TorrentStream) -> crate::Result<(String, HttpServerHandle)> {
+/// Serves the stream on localhost, or on `lan_ip` so that another device can play it.
+pub async fn start_http_server(
+    stream: TorrentStream,
+    lan_ip: Option<IpAddr>,
+) -> crate::Result<(String, HttpServerHandle)> {
     let stats_stream = stream.clone();
     let stats_handle = tokio::spawn(async move {
         let api = stats_stream.torrent_api.clone();
@@ -74,15 +81,29 @@ pub async fn start_http_server(stream: TorrentStream) -> crate::Result<(String, 
     });
     // Start Axum HTTP server exposing GET /stream with filename
     let encoded_filename = encode(&stream.torrent_name);
-    let app = Router::new()
-        .route("/stream", get(stream_handler))
-        .route(&format!("/{}", encoded_filename), get(stream_handler))
+    let mut app = Router::new();
+    let (bind_ip, path) = match lan_ip {
+        // The whole network can reach this server, so the URL must be unguessable.
+        Some(ip) => (
+            ip,
+            format!("/{:032x}/{}", rand::random::<u128>(), encoded_filename),
+        ),
+        None => {
+            app = app.route("/stream", get(stream_handler));
+            (
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                format!("/{}", encoded_filename),
+            )
+        }
+    };
+    let app = app
+        .route(&path, get(stream_handler))
         .with_state(stream.clone());
 
     // Bind to a free ephemeral port
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let listener = TcpListener::bind((bind_ip, 0)).await?;
     let addr: SocketAddr = listener.local_addr()?;
-    let url = format!("http://{}/{}", addr, encoded_filename);
+    let url = format!("http://{}{}", addr, path);
 
     let handle = tokio::spawn(async move { axum::serve(listener, app).await });
     tokio::time::sleep(Duration::from_millis(100)).await;

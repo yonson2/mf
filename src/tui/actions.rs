@@ -1,5 +1,6 @@
 use std::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     player,
@@ -68,7 +69,11 @@ impl Actions for App {
     }
 
     fn quit(&mut self) {
-        self.running = false;
+        // Playback cleans up first and then quits. A second press quits at once.
+        match &self.playback_stop {
+            Some(stop) if !stop.is_cancelled() => stop.cancel(),
+            _ => self.running = false,
+        }
     }
 
     fn increase_watch_count(&mut self) {
@@ -128,15 +133,19 @@ impl Actions for App {
     fn play_torrent_choice(&mut self, show: Show, torrent: TorrentResult) {
         self.state = AppState::Status(StatusKind::PlayingEpisode);
         let tx = self.event_ch.0.clone();
+        let on_tv = self.on_tv;
+        let stop = CancellationToken::new();
+        self.playback_stop = Some(stop.clone());
 
         tokio::spawn(async move {
             let _ = tx.send(UiEvent::SetStatus(StatusKind::PlayingEpisode));
-            match player::play_torrent_with_mpv(&show, &torrent.link, tx.clone()).await {
+            match player::play_torrent_with_mpv(&show, &torrent.link, tx.clone(), on_tv, stop).await
+            {
                 Ok(_) => {
                     let _ = tx.send(UiEvent::PlaybackDone);
                 }
                 Err(e) => {
-                    let _ = tx.send(UiEvent::Error(format!("Playback failed: {}", e)));
+                    let _ = tx.send(UiEvent::PlaybackFailed(format!("Playback failed: {}", e)));
                 }
             }
         });
@@ -164,15 +173,18 @@ impl Actions for App {
     fn play_with_custom_link(&mut self, show: Show, link: String) {
         self.state = AppState::Status(StatusKind::PlayingEpisode);
         let tx = self.event_ch.0.clone();
+        let on_tv = self.on_tv;
+        let stop = CancellationToken::new();
+        self.playback_stop = Some(stop.clone());
 
         tokio::spawn(async move {
             let _ = tx.send(UiEvent::SetStatus(StatusKind::PlayingEpisode));
-            match player::play_torrent_with_mpv(&show, &link, tx.clone()).await {
+            match player::play_torrent_with_mpv(&show, &link, tx.clone(), on_tv, stop).await {
                 Ok(_) => {
                     let _ = tx.send(UiEvent::PlaybackDone);
                 }
                 Err(e) => {
-                    let _ = tx.send(UiEvent::Error(format!("Playback failed: {}", e)));
+                    let _ = tx.send(UiEvent::PlaybackFailed(format!("Playback failed: {}", e)));
                 }
             }
         });

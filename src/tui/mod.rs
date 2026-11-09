@@ -6,6 +6,7 @@ use color_eyre::Result;
 use ratatui::DefaultTerminal;
 use std::sync::mpsc;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 mod actions;
 mod events;
@@ -31,6 +32,9 @@ pub struct App {
     client: TrackerClient,
     event_ch: (mpsc::Sender<UiEvent>, mpsc::Receiver<UiEvent>),
     previous_main_selection: Option<usize>,
+    on_tv: bool,
+    /// Set while an episode is playing. Cancelling it stops the playback.
+    playback_stop: Option<CancellationToken>,
 }
 
 impl Default for App {
@@ -46,6 +50,8 @@ impl Default for App {
             event_ch: mpsc::channel::<UiEvent>(),
             client: TrackerClient::new(cfg.anilist_api_key),
             previous_main_selection: None,
+            on_tv: false,
+            playback_stop: None,
         }
     }
 }
@@ -60,6 +66,11 @@ impl App {
             state,
             ..Default::default()
         }
+    }
+
+    pub fn with_tv(mut self, on_tv: bool) -> Self {
+        self.on_tv = on_tv;
+        self
     }
 
     pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<()> {
@@ -120,8 +131,14 @@ impl App {
                         }
                     },
                     UiEvent::PlaybackDone => {
+                        self.finish_playback();
                         self.restore_main_selection();
                         self.state = AppState::Loaded;
+                    }
+                    UiEvent::PlaybackFailed(e) => {
+                        self.finish_playback();
+                        self.restore_main_selection();
+                        self.state = AppState::Error(e);
                     }
                     UiEvent::ProgressUpdated(new_state) => {
                         if let Some(state) = new_state {
@@ -148,6 +165,17 @@ impl App {
 }
 
 impl App {
+    /// Quits now if the user asked to quit during the playback that just ended.
+    fn finish_playback(&mut self) {
+        if self
+            .playback_stop
+            .take()
+            .is_some_and(|stop| stop.is_cancelled())
+        {
+            self.running = false;
+        }
+    }
+
     pub(super) fn restore_main_selection(&mut self) {
         if let Some(index) = self.previous_main_selection.take() {
             self.list_state.select(Some(index));

@@ -22,6 +22,8 @@ pub enum UiEvent {
     LoadTorrentResults(std::result::Result<(Show, Vec<TorrentResult>), String>),
     /// Event to transition to the main list after playing an episode.
     PlaybackDone,
+    /// Playback ended with an error, displays it to the user.
+    PlaybackFailed(String),
     /// Event to trigger an update of the user's current list.
     /// Optionally sets the state to a new one.
     ProgressUpdated(Option<AppState>),

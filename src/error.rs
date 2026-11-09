@@ -10,6 +10,8 @@ pub enum Error {
     ConfigurationError(#[from] confy::ConfyError),
     #[error("Anilist error: {0}")]
     AnilistError(#[from] anilist_sdk::error::AniListError),
+    #[error("TV error: {0}")]
+    TvError(String),
 }
 
 /// Our own `Result` type wrapping our possible Errors
