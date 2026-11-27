@@ -406,7 +406,11 @@ fn render_custom_link_input(
     input: &str,
 ) {
     let link_block = Block::default()
-        .title(format!(" Torrent/magnet link for '{}' ep {} ", show.title, show.progress + 1))
+        .title(format!(
+            " Torrent/magnet link for '{}' ep {} ",
+            show.title,
+            show.progress + 1
+        ))
         .title_alignment(Alignment::Center)
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::Blue));
@@ -417,9 +421,10 @@ fn render_custom_link_input(
 
     frame.render_widget(link_input, list_area);
 
-    let instructions = Paragraph::new("Paste torrent/magnet link • Enter: Play • Backspace: Back • q/Esc: Quit")
-        .style(Style::default().fg(Color::Gray))
-        .alignment(Alignment::Center);
+    let instructions =
+        Paragraph::new("Paste torrent/magnet link • Enter: Play • Backspace: Back • q/Esc: Quit")
+            .style(Style::default().fg(Color::Gray))
+            .alignment(Alignment::Center);
     frame.render_widget(instructions, instruction_area);
 }
 

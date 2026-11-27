@@ -188,7 +188,8 @@ impl App {
             if self.items.is_empty() {
                 self.list_state.select(None);
             } else {
-                self.list_state.select(Some(index.min(self.items.len() - 1)));
+                self.list_state
+                    .select(Some(index.min(self.items.len() - 1)));
             }
         }
     }
@@ -247,11 +248,7 @@ mod tests {
         terminal.draw(|frame| app.render(frame)).unwrap();
         let buf = terminal.backend().buffer();
         (0..height)
-            .map(|y| {
-                (0..width)
-                    .map(|x| buf[(x, y)].symbol())
-                    .collect::<String>()
-            })
+            .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -293,10 +290,7 @@ mod tests {
 
     #[test]
     fn clamp_main_selection_handles_shrinking_and_empty_list() {
-        let mut app = test_app(
-            vec![sample_show(1, "A"), sample_show(2, "B")],
-            Some(1),
-        );
+        let mut app = test_app(vec![sample_show(1, "A"), sample_show(2, "B")], Some(1));
         app.previous_main_selection = Some(1);
         app.items.pop();
         app.clamp_main_selection();

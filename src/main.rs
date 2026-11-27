@@ -80,7 +80,9 @@ async fn main() -> color_eyre::Result<()> {
             }
             Commands::Play { link } => {
                 println!("Playing: {}", link);
-                player::play_torrent_raw(&link, cli.tv).await.map_err(|e| color_eyre::eyre::eyre!(e))?;
+                player::play_torrent_raw(&link, cli.tv)
+                    .await
+                    .map_err(|e| color_eyre::eyre::eyre!(e))?;
                 Ok(())
             }
         },

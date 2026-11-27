@@ -138,10 +138,7 @@ emulator-5554          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm6
     #[test]
     fn reads_route_source() {
         let routes = "192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.136 \n";
-        assert_eq!(
-            route_source(routes).unwrap().to_string(),
-            "192.168.1.136"
-        );
+        assert_eq!(route_source(routes).unwrap().to_string(), "192.168.1.136");
     }
 
     #[test]

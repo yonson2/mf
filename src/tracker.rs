@@ -2,8 +2,8 @@ use crate::Result;
 use std::fmt::Display;
 
 use anilist_sdk::{
-    models::{self, Anime, MediaList, MediaListStatus, MediaStatus},
     AniListClient,
+    models::{self, Anime, MediaList, MediaListStatus, MediaStatus},
 };
 
 //TODO: do a trait so we can change providers if needed?
