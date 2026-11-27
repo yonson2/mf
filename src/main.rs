@@ -70,7 +70,7 @@ async fn main() -> color_eyre::Result<()> {
                 let cfg = Config::load()?;
                 cfg.save()?;
 
-                let path_buf = confy::get_configuration_file_path("mf", None)?;
+                let path_buf = Config::path()?;
                 if path {
                     println!("{}", path_buf.display());
                 } else {

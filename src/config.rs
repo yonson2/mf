@@ -44,4 +44,8 @@ impl Config {
     pub fn save(&self) -> crate::Result<()> {
         Ok(confy::store("mf", Some("config"), self)?)
     }
+
+    pub fn path() -> crate::Result<std::path::PathBuf> {
+        Ok(confy::get_configuration_file_path("mf", Some("config"))?)
+    }
 }
