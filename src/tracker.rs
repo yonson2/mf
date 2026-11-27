@@ -60,6 +60,14 @@ impl TrackerClient {
             .await?;
         Ok(())
     }
+
+    pub async fn drop_show(&self, entry_id: i32) -> Result<()> {
+        self.client
+            .user()
+            .update_media_list_status(entry_id, MediaListStatus::Dropped, None)
+            .await?;
+        Ok(())
+    }
 }
 
 /// `Show` represents an anime being currently watched

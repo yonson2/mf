@@ -45,4 +45,5 @@ Run `mf --tv` or `mf play --tv <link>`. To stop, press Back twice on the remote,
 - Play from custom link: `c`
 - Go back: `Backspace` or `h`
 - Manually increase progress of a show: `+`
+- Drop selected show: `d` (confirm with `y`/`Enter`, cancel with `n`/`Esc`)
 - Quit: `q`, `Esc`, or `Ctrl-C`

@@ -30,6 +30,9 @@ pub trait Actions {
     fn start_custom_link_input(&mut self);
     fn play_with_custom_link(&mut self, show: Show, link: String);
     fn cancel_custom_link_input(&mut self);
+    fn start_drop_confirmation(&mut self);
+    fn confirm_drop_show(&mut self, show: Show);
+    fn cancel_drop_confirmation(&mut self);
 }
 
 impl Actions for App {
@@ -191,6 +194,45 @@ impl Actions for App {
     }
 
     fn cancel_custom_link_input(&mut self) {
+        self.restore_main_selection();
+        self.state = AppState::Loaded;
+    }
+
+    fn start_drop_confirmation(&mut self) {
+        if !self.can_interact_with_list() {
+            return;
+        }
+        let Some(selected) = self.list_state.selected() else {
+            return;
+        };
+        let Some(show) = self.items.get(selected).cloned() else {
+            return;
+        };
+        self.previous_main_selection = Some(selected);
+        self.state = AppState::ConfirmDrop(show);
+    }
+
+    fn confirm_drop_show(&mut self, show: Show) {
+        self.state = AppState::Status(StatusKind::UpdatingList);
+        let client = self.client.clone();
+        let tx = self.event_ch.0.clone();
+
+        tokio::spawn(async move {
+            match client.drop_show(show.entry_id).await {
+                Ok(_) => {
+                    let _ = tx.send(UiEvent::ProgressUpdated(None));
+                }
+                Err(e) => {
+                    let _ = tx.send(UiEvent::Error(format!(
+                        "Error dropping {}: {}",
+                        show.title, e
+                    )));
+                }
+            }
+        });
+    }
+
+    fn cancel_drop_confirmation(&mut self) {
         self.restore_main_selection();
         self.state = AppState::Loaded;
     }

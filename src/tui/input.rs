@@ -43,6 +43,9 @@ impl HandleInput for App {
             AppState::CustomLinkInput(show, input) => {
                 handle_custom_link_input_keys(self, key, &show, &input);
             }
+            AppState::ConfirmDrop(show) => {
+                handle_confirm_drop_keys(self, key, &show);
+            }
             _ => {
                 if handle_quit_keys(key) {
                     self.quit();
@@ -55,6 +58,7 @@ impl HandleInput for App {
                     KeyCode::Enter => self.play_selected(),
                     KeyCode::Char('+') => self.increase_watch_count(),
                     KeyCode::Char('c') => self.start_custom_link_input(),
+                    KeyCode::Char('d') => self.start_drop_confirmation(),
                     _ => {}
                 }
             }
@@ -222,6 +226,33 @@ fn handle_custom_link_input_keys(app: &mut App, key: KeyEvent, show: &Show, inpu
             let mut new_input = input.to_string();
             new_input.push(c);
             app.set_state(AppState::CustomLinkInput(show.clone(), new_input));
+        }
+        _ => {}
+    }
+}
+
+fn handle_confirm_drop_keys(app: &mut App, key: KeyEvent, show: &Show) {
+    if matches!(
+        (key.modifiers, key.code),
+        (
+            KeyModifiers::CONTROL,
+            KeyCode::Char('c') | KeyCode::Char('C')
+        )
+    ) {
+        app.quit();
+        return;
+    }
+
+    match key.code {
+        KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+            app.confirm_drop_show(show.clone());
+        }
+        KeyCode::Char('n')
+        | KeyCode::Char('N')
+        | KeyCode::Esc
+        | KeyCode::Backspace
+        | KeyCode::Char('h') => {
+            app.cancel_drop_confirmation();
         }
         _ => {}
     }

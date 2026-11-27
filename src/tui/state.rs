@@ -22,6 +22,7 @@ pub enum AppState {
     SelectingTorrent(Show, Vec<TorrentResult>),
     // show, link input
     CustomLinkInput(Show, String),
+    ConfirmDrop(Show),
     Status(StatusKind),
     Error(String),
 }
