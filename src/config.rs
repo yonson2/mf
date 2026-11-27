@@ -37,11 +37,11 @@ impl Config {
     }
 
     pub fn load() -> crate::Result<Config> {
-        let cfg: Config = confy::load("mf2", Some("config"))?;
+        let cfg: Config = confy::load("mf", Some("config"))?;
         Ok(cfg)
     }
 
     pub fn save(&self) -> crate::Result<()> {
-        Ok(confy::store("mf2", Some("config"), self)?)
+        Ok(confy::store("mf", Some("config"), self)?)
     }
 }

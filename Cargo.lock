@@ -1872,8 +1872,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "mf2"
-version = "1.0.1"
+name = "mf"
+version = "2.0.0"
 dependencies = [
  "anilist_sdk",
  "anyhow",

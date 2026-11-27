@@ -316,7 +316,7 @@ async fn torrent_bytes_from_link(link: &str) -> Result<Vec<u8>> {
 
 /// Root directory used to store temporary torrent downloads.
 pub fn downloads_root_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("mf2_downloads")
+    std::env::temp_dir().join("mf_downloads")
 }
 
 /// Returns the expected download path for the main file/folder of a torrent stream.

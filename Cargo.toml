@@ -1,9 +1,10 @@
 [package]
-name = "mf2"
-version = "1.0.1"
+name = "mf"
+version = "2.0.0"
 description = "a minimal anime tracker"
 authors = ["Peter <s@pramos.me>"]
 license = "AGPL-3.0-only"
+repository = "https://github.com/yonson2/mf"
 edition = "2024"
 autobins = false
 

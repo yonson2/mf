@@ -1,12 +1,12 @@
 use anilist_sdk::models::MediaStatus;
 use clap::Parser;
-use mf2::{Result, torrent::find_torrent, tracker::Show};
+use mf::{Result, torrent::find_torrent, tracker::Show};
 use tracing::Level;
 
 #[derive(Debug, Parser)]
 #[command(
     name = "find-torrent",
-    about = "Run a single torrent search using mf2's built-in logic."
+    about = "Run a single torrent search using mf's built-in logic."
 )]
 struct Args {
     title: String,

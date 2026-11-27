@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use mf2::{
+use mf::{
     config::Config,
     player,
     torrent::DownloadsCleanupGuard,
@@ -70,7 +70,7 @@ async fn main() -> color_eyre::Result<()> {
                 let cfg = Config::load()?;
                 cfg.save()?;
 
-                let path_buf = confy::get_configuration_file_path("mf2", None)?;
+                let path_buf = confy::get_configuration_file_path("mf", None)?;
                 if path {
                     println!("{}", path_buf.display());
                 } else {
