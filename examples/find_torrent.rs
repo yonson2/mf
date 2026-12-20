@@ -10,6 +10,8 @@ use tracing::Level;
 )]
 struct Args {
     title: String,
+    #[arg(long = "alt")]
+    alt_titles: Vec<String>,
     #[arg(long, default_value_t = 0)]
     progress: i32,
     #[arg(long)]
@@ -33,6 +35,7 @@ async fn main() -> Result<()> {
 
     let show = Show {
         title: args.title,
+        alt_titles: args.alt_titles,
         media_id: 0,
         entry_id: 0,
         progress: args.progress,

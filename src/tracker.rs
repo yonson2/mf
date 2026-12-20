@@ -75,6 +75,8 @@ impl TrackerClient {
 pub struct Show {
     /// the title of the show
     pub title: String,
+    /// other titles of the show (english title and synonyms)
+    pub alt_titles: Vec<String>,
     /// the id of the media
     pub media_id: i32,
     /// the id of the entry of the media list this show is coming from
@@ -104,10 +106,11 @@ impl From<MediaList> for Show {
         let entry_id = media_list.id;
         let media_id = media_list.media_id;
 
-        let (title, latest, status) = media_list.media.map_or_else(
+        let (title, alt_titles, latest, status) = media_list.media.map_or_else(
             || {
                 (
                     format!("Unknown Title (ID: {})", media_id),
+                    Vec::new(),
                     progress,
                     MediaStatus::Releasing,
                 )
@@ -118,16 +121,24 @@ impl From<MediaList> for Show {
                     .as_ref()
                     .and_then(|t| t.romaji.clone())
                     .unwrap_or_else(|| format!("Unknown Title (ID: {})", media_id));
+                let alt_titles = media
+                    .title
+                    .as_ref()
+                    .and_then(|t| t.english.clone())
+                    .into_iter()
+                    .chain(media.synonyms.clone().unwrap_or_default())
+                    .collect();
 
                 let latest = Self::calculate_latest_episode(&media, progress);
                 let status = media.status.unwrap_or(MediaStatus::Releasing);
 
-                (title, latest, status)
+                (title, alt_titles, latest, status)
             },
         );
 
         Show {
             title,
+            alt_titles,
             entry_id,
             media_id,
             progress,

@@ -218,6 +218,7 @@ mod tests {
     fn sample_show(entry_id: i32, title: &str) -> Show {
         Show {
             title: title.to_string(),
+            alt_titles: Vec::new(),
             media_id: entry_id * 10,
             entry_id,
             progress: 3,

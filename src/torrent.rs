@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc, time::Duration};
+use std::{collections::HashMap, fmt, sync::Arc, time::Duration};
 
 use crate::{Error, Result, tracker::Show};
 
@@ -33,6 +33,16 @@ struct NyaaItem {
     trusted: Option<String>,
     #[serde(rename = "nyaa:remake")]
     remake: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SubsPleaseSchedule {
+    schedule: HashMap<String, Vec<SubsPleaseShow>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SubsPleaseShow {
+    title: String,
 }
 
 #[derive(Debug, Clone)]
@@ -229,10 +239,60 @@ fn sort_torrents(results: &mut [TorrentResult]) {
     results.sort_by(|a, b| b.score().cmp(&a.score()));
 }
 
+/// Lowercases and replaces every run of non-alphanumeric characters with one space.
+fn normalize_title(title: &str) -> String {
+    title
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Returns the SubsPlease title that matches the show's title or one of its alt titles.
+fn match_subsplease_title(show: &Show, subsplease_titles: &[String]) -> Option<String> {
+    let names: Vec<String> = std::iter::once(&show.title)
+        .chain(&show.alt_titles)
+        .map(|t| normalize_title(t))
+        .collect();
+    subsplease_titles
+        .iter()
+        .find(|t| names.contains(&normalize_title(t)))
+        .cloned()
+}
+
+/// Finds the name SubsPlease uses for the show in its current airing schedule.
+async fn subsplease_title(show: &Show) -> Result<Option<String>> {
+    let body = reqwest::get("https://subsplease.org/api/?f=schedule&tz=UTC")
+        .await
+        .map_err(|e| Error::TorrentError(format!("Failed to fetch SubsPlease schedule: {}", e)))?
+        .text()
+        .await
+        .map_err(|e| Error::TorrentError(format!("Failed to read SubsPlease schedule: {}", e)))?;
+    let schedule: SubsPleaseSchedule = serde_json::from_str(&body)
+        .map_err(|e| Error::TorrentError(format!("Failed to parse SubsPlease schedule: {}", e)))?;
+
+    let titles: Vec<String> = schedule
+        .schedule
+        .into_values()
+        .flatten()
+        .map(|s| s.title)
+        .collect();
+    Ok(match_subsplease_title(show, &titles))
+}
+
 /// Searches torrents for the next episode of the provided show sorted by score.
 pub async fn search_torrents(show: &Show) -> Result<Vec<TorrentResult>> {
     let next_episode = show.progress + 1;
-    let query = format!("{} {:02} 1080p", show.title, next_episode);
+    let title = match subsplease_title(show).await {
+        Ok(Some(title)) => title,
+        Ok(None) => show.title.clone(),
+        Err(e) => {
+            warn!("{}", e);
+            show.title.clone()
+        }
+    };
+    let query = format!("{} {:02} 1080p", title, next_episode);
     let encoded_query = urlencoding::encode(&query);
 
     let url = format!(
@@ -406,6 +466,29 @@ mod tests {
     use anyhow::Context;
 
     use super::*;
+
+    #[test]
+    fn test_match_subsplease_title() {
+        let show = Show {
+            title: "Tsuihou Sareta Cheat Fuyo Majutsushi wa Kimama na Second Life wo Ouka Suru."
+                .to_string(),
+            alt_titles: vec![
+                "The Laid-Off Cheat-Granting Mage Enjoys a Second Lease on Life".to_string(),
+                "Chii-Fuyo".to_string(),
+            ],
+            media_id: 207329,
+            entry_id: 0,
+            progress: 0,
+            latest: 1,
+            status: anilist_sdk::models::MediaStatus::Releasing,
+        };
+        let titles = vec!["Black Clover".to_string(), "Chii Fuyo".to_string()];
+        assert_eq!(
+            match_subsplease_title(&show, &titles),
+            Some("Chii Fuyo".to_string())
+        );
+        assert_eq!(match_subsplease_title(&show, &titles[..1]), None);
+    }
 
     #[test]
     fn test_seeders_parsing() {
