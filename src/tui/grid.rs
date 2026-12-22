@@ -3,7 +3,7 @@
 use std::{collections::HashMap, str::FromStr, sync::mpsc};
 
 use color_eyre::Result;
-use image::imageops::FilterType;
+use image::{RgbaImage, imageops::FilterType};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -27,24 +27,32 @@ const COVER_WIDTH: u16 = 18;
 const BORDER: u16 = 1;
 const CELL_WIDTH: u16 = COVER_WIDTH + 2 * BORDER;
 const HEADER_HEIGHT: u16 = 2;
-/// Touches the cover, has rounded corners, and looks equally thick on all sides because cells are tall.
+/// Stands in for the drawn frame. Looks equally thick on all sides because cells are tall.
 const FRAME: border::Set = border::Set {
-    top_left: "▗",
-    top_right: "▖",
-    bottom_left: "▝",
-    bottom_right: "▘",
+    top_left: "▄",
+    top_right: "▄",
+    bottom_left: "▀",
+    bottom_right: "▀",
     vertical_left: "█",
     vertical_right: "█",
     horizontal_top: "▄",
     horizontal_bottom: "▀",
 };
 
+const FRAME_COLOR: [u8; 3] = [0x3b, 0x82, 0xf6];
+
+struct Cover {
+    plain: Protocol,
+    /// With a frame around it. `None` for Sixel, which has no transparency for the corners.
+    selected: Option<Protocol>,
+}
+
 pub struct Covers {
     picker: Picker,
     /// By media ID. `None` while a cover loads, or if it can't be loaded.
-    images: HashMap<i32, Option<Protocol>>,
-    tx: mpsc::Sender<(i32, Protocol)>,
-    rx: mpsc::Receiver<(i32, Protocol)>,
+    images: HashMap<i32, Option<Cover>>,
+    tx: mpsc::Sender<(i32, Cover)>,
+    rx: mpsc::Receiver<(i32, Cover)>,
 }
 
 impl Covers {
@@ -129,7 +137,7 @@ impl Covers {
     }
 }
 
-async fn load_cover(url: &str, picker: Picker, height: u16) -> Result<Protocol> {
+async fn load_cover(url: &str, picker: Picker, height: u16) -> Result<Cover> {
     let bytes = reqwest::get(url).await?.error_for_status()?.bytes().await?;
     tokio::task::spawn_blocking(move || {
         let (font_width, font_height) = picker.font_size();
@@ -138,10 +146,62 @@ async fn load_cover(url: &str, picker: Picker, height: u16) -> Result<Protocol> 
             u32::from(height) * u32::from(font_height),
             FilterType::Lanczos3,
         );
-        let size = Rect::new(0, 0, COVER_WIDTH, height);
-        Ok(picker.new_protocol(image, size, Resize::Fit(None))?)
+        let encode = |image, width, height| {
+            picker.new_protocol(image, Rect::new(0, 0, width, height), Resize::Fit(None))
+        };
+        if picker.protocol_type() == ProtocolType::Sixel {
+            let plain = encode(image, COVER_WIDTH, height)?;
+            return Ok(Cover {
+                plain,
+                selected: None,
+            });
+        }
+        let image = image.to_rgba8();
+        let radius = font_width.min(font_height).into();
+        let plain = round_corners(&image, radius, 0.0, (0, 0));
+        let margin = (font_width.into(), font_height.into());
+        let selected = round_corners(&image, radius, radius, margin);
+        Ok(Cover {
+            plain: encode(plain.into(), COVER_WIDTH, height)?,
+            selected: Some(encode(selected.into(), CELL_WIDTH, height + 2 * BORDER)?),
+        })
     })
     .await?
+}
+
+/// Rounds the corners of a cover and draws a frame around it, inside of a transparent margin.
+fn round_corners(cover: &RgbaImage, radius: f32, frame: f32, margin: (u32, u32)) -> RgbaImage {
+    let half_width = cover.width() as f32 / 2.0;
+    let half_height = cover.height() as f32 / 2.0;
+    // How much of a pixel is inside the cover's edge, moved out by `grow`.
+    let coverage = |x: f32, y: f32, grow: f32| {
+        let dx = (x.abs() - half_width + radius).max(0.0);
+        let dy = (y.abs() - half_height + radius).max(0.0);
+        (radius + grow - dx.hypot(dy) + 0.5).clamp(0.0, 1.0)
+    };
+
+    let width = cover.width() + 2 * margin.0;
+    let height = cover.height() + 2 * margin.1;
+    RgbaImage::from_fn(width, height, |x, y| {
+        let from_center_x = x as f32 + 0.5 - width as f32 / 2.0;
+        let from_center_y = y as f32 + 0.5 - height as f32 / 2.0;
+        let alpha = coverage(from_center_x, from_center_y, frame);
+        if alpha == 0.0 {
+            return image::Rgba([0; 4]);
+        }
+        let inside = coverage(from_center_x, from_center_y, 0.0) / alpha;
+
+        let art = x
+            .checked_sub(margin.0)
+            .zip(y.checked_sub(margin.1))
+            .and_then(|(x, y)| cover.get_pixel_checked(x, y));
+        let mut pixel = image::Rgba([0, 0, 0, (alpha * 255.0) as u8]);
+        for (channel, frame) in FRAME_COLOR.into_iter().enumerate() {
+            let art = art.map_or(frame, |art| art[channel]);
+            pixel[channel] = (f32::from(art) * inside + f32::from(frame) * (1.0 - inside)) as u8;
+        }
+        pixel
+    })
 }
 
 impl App {
@@ -218,7 +278,7 @@ fn render_show(
     frame: &mut Frame,
     area: Rect,
     show: &Show,
-    image: Option<&Protocol>,
+    image: Option<&Cover>,
     title_lines: u16,
     selected: bool,
 ) {
@@ -227,12 +287,16 @@ fn render_show(
 
     let border = Block::bordered().border_set(FRAME);
     let inner = border.inner(cover);
-    if selected {
+    let framed = image
+        .and_then(|image| image.selected.as_ref())
+        .filter(|_| selected);
+    if selected && framed.is_none() {
         frame.render_widget(border.fg(Color::Blue), cover);
     }
-    match image {
-        Some(image) => frame.render_widget(Image::new(image), inner),
-        None => {
+    match (framed, image) {
+        (Some(framed), _) => frame.render_widget(Image::new(framed), cover),
+        (None, Some(image)) => frame.render_widget(Image::new(&image.plain), inner),
+        (None, None) => {
             let color = show.cover_color.as_deref().map(Color::from_str);
             let color = color.and_then(|c| c.ok()).unwrap_or(Color::DarkGray);
             frame.render_widget(Block::new().bg(color), inner);
