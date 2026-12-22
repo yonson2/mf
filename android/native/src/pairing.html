@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in to mf</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 30rem; padding: 3rem 1.5rem; background: #0b0c10; color: #f2f3f5;
+         font: 1.0625rem/1.5 system-ui, sans-serif; }
+  h1 { margin: 0 0 2rem; font-size: 1.75rem; line-height: 1.2; }
+  ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 2rem; }
+  p { margin: 0 0 .75rem; color: #b3b7c2; }
+  a, button { display: block; width: 100%; padding: .9rem; border: 0; border-radius: .75rem; font: inherit;
+              font-weight: 600; text-align: center; text-decoration: none; cursor: pointer; }
+  a { background: #262932; color: #f2f3f5; }
+  button { margin-top: .75rem; background: #f2f3f5; color: #0b0c10; }
+  textarea { width: 100%; height: 7rem; padding: .9rem; border: 1px solid #3a3e4a; border-radius: .75rem;
+             background: #14161c; color: inherit; font: 1rem/1.4 ui-monospace, monospace; resize: none; }
+  :focus-visible { outline: 2px solid #7fb4ff; outline-offset: 2px; }
+  [role=alert]:empty { display: none; }
+  [role=alert] { margin-bottom: 1.5rem; color: #ff9d93; }
+</style>
+<h1>Sign in to mf on your TV</h1>
+<p role="alert">{{error}}</p>
+<ol>
+  <li>
+    <p>Sign in to AniList and copy the token it shows you.</p>
+    <a href="https://anilist.co/login?apiVersion=v2&amp;client_id=30593&amp;response_type=token" target="_blank" rel="noopener">Open AniList</a>
+  </li>
+  <li>
+    <form method="post">
+      <p><label for="token">Come back here and paste the token.</label></p>
+      <textarea id="token" name="token" required autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+      <button>Sign in on the TV</button>
+    </form>
+  </li>
+</ol>
+</html>

@@ -1,0 +1,26 @@
+[package]
+name = "mf-android"
+version = "2.0.1"
+description = "Kotlin bindings of mf-core for the Android TV app"
+license = "AGPL-3.0-only"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+mf-core = { path = "../../core" }
+anilist_sdk = { git = "https://github.com/yonson2/anilist_sdk" }
+axum = "0.8.4"
+qrcode = { version = "0.15", default-features = false }
+rand = "0.9"
+serde = { version = "1.0.226", features = ["derive"] }
+thiserror = "2.0.16"
+tokio = { version = "1.47.1", features = ["full"] }
+tokio-util = { version = "0.7.16", features = ["rt"] }
+uniffi = { version = "0.33", features = ["cli"] }

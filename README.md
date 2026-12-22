@@ -38,6 +38,31 @@ The port changes each time wireless debugging turns on, and a restart of the Str
 
 Run `mf --tv` or `mf play --tv <link>`. To stop, press Back twice on the remote, or press `q` in `mf` (`Ctrl-C` in `mf play`).
 
+### Android TV app
+
+`android/` is a standalone app for Android TV and Google TV. The TV downloads the torrent and plays it itself, so it doesn't need a computer or another player after the install. The [wiki](https://github.com/yonson2/mf/wiki/Android-TV-app) has a longer guide.
+
+Build and install:
+
+1. Install the Android SDK, the NDK `29.0.14206865`, and a JDK that the Android Gradle plugin supports. The JDK in Android Studio works.
+2. Set `ANDROID_HOME` and `JAVA_HOME`.
+3. Run `cargo install cargo-ndk`.
+4. Run `rustup target add armv7-linux-androideabi aarch64-linux-android`.
+5. Connect `adb` to the TV. For a Google TV Streamer, do steps 1 to 6 of the section above.
+6. In `android/`, run `./gradlew assembleRelease`.
+7. Run `adb install -r app/build/outputs/apk/release/app-release.apk`.
+
+On the first start, scan the QR code with a phone on the same network and follow the page. The phone sends the AniList token to the TV over plain HTTP, so use a network that you trust.
+
+To update, pull the new code and do steps 5 to 7 again. The app stays signed in.
+
+Remote:
+
+- OK on a show: choose a release. Hold OK: mark the episode as watched, or drop the show
+- In the player: left and right seek, OK pauses, down opens subtitles and audio, Back exits
+
+After 5 minutes of playback, the app marks the episode as watched on AniList.
+
 ### TUI keys
 
 - Navigation: `j`/`k` or arrow keys

@@ -29,15 +29,15 @@ async fn run_player(url: &str, tv: Option<&Tv>, stop: &CancellationToken) -> Res
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| crate::Error::TorrentError(format!("Failed to launch mpv: {}", e)))?;
+        .map_err(|e| crate::Error::PlayerError(format!("Failed to launch mpv: {}", e)))?;
 
     // Wait for mpv to exit
     tokio::select! {
         status = child.wait() => {
-            status.map_err(|e| crate::Error::TorrentError(format!("Failed to wait for mpv: {}", e)))?;
+            status.map_err(|e| crate::Error::PlayerError(format!("Failed to wait for mpv: {}", e)))?;
         }
         _ = stop.cancelled() => {
-            child.kill().await.map_err(|e| crate::Error::TorrentError(format!("Failed to kill mpv: {}", e)))?;
+            child.kill().await.map_err(|e| crate::Error::PlayerError(format!("Failed to kill mpv: {}", e)))?;
         }
     }
 

@@ -41,6 +41,8 @@ async fn main() -> Result<()> {
         progress: args.progress,
         latest: args.latest.unwrap_or(args.progress),
         status: MediaStatus::Releasing,
+        cover_url: None,
+        cover_color: None,
     };
 
     let torrent_link = find_torrent(&show).await?;

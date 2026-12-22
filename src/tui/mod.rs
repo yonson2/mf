@@ -224,6 +224,8 @@ mod tests {
             progress: 3,
             latest: 5,
             status: MediaStatus::Releasing,
+            cover_url: None,
+            cover_color: None,
         }
     }
 

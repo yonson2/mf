@@ -481,6 +481,8 @@ mod tests {
             progress: 0,
             latest: 1,
             status: anilist_sdk::models::MediaStatus::Releasing,
+            cover_url: None,
+            cover_color: None,
         };
         let titles = vec!["Black Clover".to_string(), "Chii Fuyo".to_string()];
         assert_eq!(

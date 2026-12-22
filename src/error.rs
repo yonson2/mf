@@ -2,10 +2,12 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("HTTP server error: {0}")]
-    HTTPError(#[from] std::io::Error),
-    #[error("Torrent client error: {0}")]
-    TorrentError(String),
+    #[error(transparent)]
+    CoreError(#[from] mf_core::Error),
+    #[error("IO error: {0}")]
+    IoError(#[from] std::io::Error),
+    #[error("Player error: {0}")]
+    PlayerError(String),
     #[error("Configuration error: {0}")]
     ConfigurationError(#[from] confy::ConfyError),
     #[error("Anilist error: {0}")]

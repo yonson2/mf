@@ -88,6 +88,10 @@ pub struct Show {
     pub latest: i32,
     /// The status of the show
     pub status: MediaStatus,
+    /// the URL of the cover art
+    pub cover_url: Option<String>,
+    /// the main color of the cover art, as `#rrggbb`
+    pub cover_color: Option<String>,
 }
 
 impl Display for Show {
@@ -105,6 +109,12 @@ impl From<MediaList> for Show {
         let progress = media_list.progress.unwrap_or(0);
         let entry_id = media_list.id;
         let media_id = media_list.media_id;
+        let cover = media_list
+            .media
+            .as_ref()
+            .and_then(|m| m.cover_image.clone());
+        let (cover_url, cover_color) =
+            cover.map_or((None, None), |c| (c.extra_large.or(c.large), c.color));
 
         let (title, alt_titles, latest, status) = media_list.media.map_or_else(
             || {
@@ -144,6 +154,8 @@ impl From<MediaList> for Show {
             progress,
             latest,
             status,
+            cover_url,
+            cover_color,
         }
     }
 }
