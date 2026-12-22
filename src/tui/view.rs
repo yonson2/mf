@@ -33,6 +33,16 @@ impl RenderView for App {
         let main_area = main_chunks[0];
         let instruction_area = main_chunks[1];
 
+        if matches!(self.state, AppState::Loaded) && self.render_grid(frame, main_area) {
+            let instructions = Paragraph::new(
+                "\u{f177}/\u{f175}/\u{f176}/\u{f178} or hjkl: Navigate  Enter: Torrent  c: Custom link  d: Drop  q/Esc: Quit",
+            )
+            .style(Style::default().fg(Color::Gray))
+            .alignment(Alignment::Center);
+            frame.render_widget(instructions, instruction_area);
+            return;
+        }
+
         let content_width = 80.min(main_area.width);
 
         let height = match &self.state {

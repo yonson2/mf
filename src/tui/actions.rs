@@ -16,6 +16,8 @@ pub trait Actions {
     fn spawn_load_anime_data(&self, tx: mpsc::Sender<UiEvent>, repaint: bool) -> JoinHandle<()>;
     fn previous_item(&mut self);
     fn next_item(&mut self);
+    fn previous_row(&mut self);
+    fn next_row(&mut self);
     fn can_interact_with_list(&self) -> bool;
     fn quit(&mut self);
     fn increase_watch_count(&mut self);
@@ -65,6 +67,29 @@ impl Actions for App {
             return;
         }
         self.navigate_list_down(self.items.len());
+    }
+
+    fn previous_row(&mut self) {
+        if self.grid_columns == 1 {
+            return self.previous_item();
+        }
+        let selected = self.list_state.selected().unwrap_or(0);
+        if self.can_interact_with_list() && selected >= self.grid_columns {
+            self.list_state.select(Some(selected - self.grid_columns));
+        }
+    }
+
+    fn next_row(&mut self) {
+        if self.grid_columns == 1 {
+            return self.next_item();
+        }
+        let selected = self.list_state.selected().unwrap_or(0);
+        let last = self.items.len().saturating_sub(1);
+        if self.can_interact_with_list() && selected / self.grid_columns < last / self.grid_columns
+        {
+            self.list_state
+                .select(Some((selected + self.grid_columns).min(last)));
+        }
     }
 
     fn can_interact_with_list(&self) -> bool {

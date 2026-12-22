@@ -20,7 +20,12 @@ impl HandleInput for App {
         match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => self.on_key_event(key),
             Event::Mouse(_) => {}
-            Event::Resize(_, _) => {}
+            Event::Resize(_, _) => {
+                if let Some(covers) = &mut self.covers {
+                    covers.update_font_size();
+                    self.load_covers();
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -53,8 +58,14 @@ impl HandleInput for App {
                 }
 
                 match key.code {
-                    KeyCode::Up | KeyCode::Char('k') => self.previous_item(),
-                    KeyCode::Down | KeyCode::Char('j') => self.next_item(),
+                    KeyCode::Up | KeyCode::Char('k') => self.previous_row(),
+                    KeyCode::Down | KeyCode::Char('j') => self.next_row(),
+                    KeyCode::Left | KeyCode::Char('h') if self.grid_columns > 1 => {
+                        self.previous_item()
+                    }
+                    KeyCode::Right | KeyCode::Char('l') if self.grid_columns > 1 => {
+                        self.next_item()
+                    }
                     KeyCode::Enter => self.play_selected(),
                     KeyCode::Char('+') => self.increase_watch_count(),
                     KeyCode::Char('c') => self.start_custom_link_input(),

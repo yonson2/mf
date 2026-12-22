@@ -63,9 +63,13 @@ Remote:
 
 After 5 minutes of playback, the app marks the episode as watched on AniList.
 
+### Cover grid
+
+In a terminal that supports images (kitty, iTerm2 or Sixel protocol), the shows appear as a grid of covers. Other terminals, and windows that are too small, show a list.
+
 ### TUI keys
 
-- Navigation: `j`/`k` or arrow keys
+- Navigation: `j`/`k` or arrow keys, and `h`/`l` in the cover grid
 - Play selected: `Enter` (shows torrent picker, select with `Enter`)
 - Play from custom link: `c`
 - Go back: `Backspace` or `h`

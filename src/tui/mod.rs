@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 mod actions;
 mod events;
+mod grid;
 mod input;
 mod state;
 mod utils;
@@ -19,6 +20,7 @@ pub use events::UiEvent;
 pub use state::{AppState, StatusKind};
 
 use actions::Actions;
+use grid::Covers;
 use input::HandleInput;
 use view::RenderView;
 
@@ -35,6 +37,12 @@ pub struct App {
     on_tv: bool,
     /// Set while an episode is playing. Cancelling it stops the playback.
     playback_stop: Option<CancellationToken>,
+    /// Set if the terminal can display images.
+    covers: Option<Covers>,
+    /// Shows in each row of the main screen, 1 if it is a list.
+    grid_columns: usize,
+    /// The first visible row of the grid.
+    grid_offset: usize,
 }
 
 impl Default for App {
@@ -52,6 +60,9 @@ impl Default for App {
             previous_main_selection: None,
             on_tv: false,
             playback_stop: None,
+            covers: None,
+            grid_columns: 1,
+            grid_offset: 0,
         }
     }
 }
@@ -75,17 +86,22 @@ impl App {
 
     pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<()> {
         self.running = true;
+        self.covers = Covers::detect();
 
         if matches!(self.state, AppState::Loading) {
             self.spawn_load_anime_data(self.event_ch.0.clone(), true);
         }
 
+        // Images are heavy to write, so only draw changes.
+        let mut redraw = true;
         while self.running {
             if let Ok(evt) = self.event_ch.1.try_recv() {
+                redraw = true;
                 match evt {
                     UiEvent::LoadResult(res) => match res {
                         Ok(shows) => {
                             self.items = shows;
+                            self.load_covers();
                             self.state = AppState::Loaded;
                             if !self.items.is_empty() {
                                 self.list_state.select(Some(0));
@@ -96,6 +112,7 @@ impl App {
                     UiEvent::DataUpdated(res) => match res {
                         Ok(shows) => {
                             self.items = shows;
+                            self.load_covers();
                             if matches!(
                                 self.state,
                                 AppState::Loaded | AppState::Status(StatusKind::UpdatingList)
@@ -160,10 +177,18 @@ impl App {
                 }
             }
 
-            terminal.draw(|frame| self.render(frame))?;
+            if let Some(covers) = &mut self.covers {
+                redraw |= covers.receive();
+            }
+
+            if redraw {
+                terminal.draw(|frame| self.render(frame))?;
+                redraw = false;
+            }
 
             if ct_event::poll(Duration::from_millis(100))? {
                 self.handle_crossterm_events()?;
+                redraw = true;
             }
         }
 
@@ -172,6 +197,12 @@ impl App {
 }
 
 impl App {
+    pub(super) fn load_covers(&mut self) {
+        if let Some(covers) = &mut self.covers {
+            covers.load(&self.items);
+        }
+    }
+
     /// Quits now if the user asked to quit during the playback that just ended.
     fn finish_playback(&mut self) {
         if self
@@ -242,6 +273,9 @@ mod tests {
             previous_main_selection: None,
             on_tv: false,
             playback_stop: None,
+            covers: None,
+            grid_columns: 1,
+            grid_offset: 0,
         }
     }
 
@@ -302,6 +336,45 @@ mod tests {
         app.items.clear();
         app.clamp_main_selection();
         assert_eq!(app.list_state.selected(), None);
+    }
+
+    #[test]
+    fn grid_shows_and_navigates_rows_and_columns() {
+        let items = (1..=5)
+            .map(|i| sample_show(i, &format!("Show {i}")))
+            .collect();
+        let mut app = test_app(items, Some(0));
+        app.covers = Some(Covers::new(ratatui_image::picker::Picker::halfblocks()));
+
+        // Two rows of three.
+        let screen = render_to_string(&mut app, 65, 41);
+        assert!(screen.contains("Show 5"));
+        assert!(screen.contains("Episodes 4 to 5 are out"));
+        assert!(screen.contains("Ep 4  2 new!"));
+        assert_eq!(app.grid_columns, 3);
+
+        for (key, selected) in [
+            (KeyCode::Right, 1),
+            (KeyCode::Char('l'), 2),
+            (KeyCode::Down, 4), // No show below, so the last one.
+            (KeyCode::Down, 4),
+            (KeyCode::Char('h'), 3),
+            (KeyCode::Up, 0),
+            (KeyCode::Up, 0),
+        ] {
+            app.on_key_event(KeyEvent::new(key, KeyModifiers::NONE));
+            assert_eq!(app.list_state.selected(), Some(selected), "{key:?}");
+        }
+
+        // One row at a time: it scrolls to the selected show.
+        app.list_state.select(Some(4));
+        let screen = render_to_string(&mut app, 65, 21);
+        assert!(screen.contains("Show 5") && !screen.contains("Show 1"));
+
+        // Too small for covers.
+        let screen = render_to_string(&mut app, 65, 12);
+        assert!(screen.contains("Show 1") && screen.contains("Show 5"));
+        assert_eq!(app.grid_columns, 1);
     }
 
     #[test]

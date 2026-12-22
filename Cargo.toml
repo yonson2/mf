@@ -15,6 +15,10 @@ members = ["core", "android/native"]
 mf-core = { path = "core" }
 crossterm = "0.29"
 ratatui = "0.29.0"
+# No default features: they need the chafa C library.
+ratatui-image = { version = "9.0.0", default-features = false, features = ["crossterm"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+reqwest = { version = "0.12.23", default-features = false, features = ["charset", "http2", "rustls-tls"] }
 color-eyre = "0.6.3"
 tokio = { version = "1.47.1", features = ["full"] }
 tokio-util = "0.7.16"
