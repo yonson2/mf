@@ -112,6 +112,8 @@ pub struct Torrent {
     pub seeders: u32,
     pub trusted: bool,
     pub remake: bool,
+    /// False for the other episodes and batches that the search also finds.
+    pub exact_episode: bool,
 }
 
 #[derive(uniffi::Object)]
@@ -149,14 +151,16 @@ impl MfClient {
     }
 }
 
-/// Finds torrents for the next episode of `show`, best first.
+/// Finds torrents for the next episode of `show`, exact matches first.
 #[uniffi::export]
 pub async fn search_torrents(show: Show) -> Result<Vec<Torrent>, MfError> {
     run(async move {
+        let episode = show.progress + 1;
         let torrents = torrent::search_torrents(&show.into()).await?;
         Ok(torrents
             .into_iter()
             .map(|t| Torrent {
+                exact_episode: torrent::is_episode(&t.title, episode),
                 title: t.title,
                 link: t.link,
                 seeders: t.seeders,

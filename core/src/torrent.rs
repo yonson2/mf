@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fmt, sync::Arc, time::Duration};
+use std::{cmp::Reverse, collections::HashMap, fmt, sync::Arc, time::Duration};
 
 use crate::{Error, Result, tracker::Show};
 
@@ -235,8 +235,73 @@ pub async fn download_torrent(link: &str) -> Result<TorrentStream> {
     })
 }
 
-fn sort_torrents(results: &mut [TorrentResult]) {
-    results.sort_by(|a, b| b.score().cmp(&a.score()));
+/// Puts the releases of `episode` first, then sorts by score.
+fn sort_torrents(results: &mut [TorrentResult], episode: i32) {
+    results.sort_by_cached_key(|r| Reverse((is_episode(&r.title, episode), r.score())));
+}
+
+/// Tells if a release title is for this one episode, not for another one or a batch.
+pub fn is_episode(title: &str, episode: i32) -> bool {
+    // What follows the resolution is codecs and tags, with numbers that aren't episodes.
+    let title = title.to_lowercase();
+    let name = title.split("1080p").next().unwrap_or_default();
+    let is_number = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let is_range = |word: &str| {
+        word.split_once(['-', '~'])
+            .is_some_and(|(from, to)| is_number(from) && is_number(to))
+    };
+    if name
+        .split(|c: char| c.is_whitespace() || "()[]".contains(c))
+        .any(is_range)
+    {
+        return false;
+    }
+
+    let mut depth = 0;
+    let name: String = name
+        .chars()
+        .map(|c| {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => depth -= 1,
+                '.' | '_' => return ' ',
+                _ if depth == 0 => return c,
+                _ => {}
+            }
+            ' '
+        })
+        .collect();
+
+    let mut last = None;
+    let mut marked = None;
+    let mut previous = "";
+    for word in name.split_whitespace() {
+        // S01E05
+        if let Some((season, number)) = word.strip_prefix('s').and_then(|w| w.split_once('e'))
+            && is_number(season)
+        {
+            return season.parse() != Ok(0) && parse_episode(number) == Some(episode);
+        }
+        let prefixed = word.strip_prefix("ep").or(word.strip_prefix('e'));
+        if let Some(number) = prefixed.and_then(parse_episode) {
+            marked = Some(number);
+        } else if let Some(number) = parse_episode(word)
+            && previous != "season"
+        {
+            last = Some(number);
+            if matches!(previous, "-" | "episode" | "ep") {
+                marked = last;
+            }
+        }
+        previous = word;
+    }
+    marked.or(last) == Some(episode)
+}
+
+/// Reads "05" and "05v2".
+fn parse_episode(word: &str) -> Option<i32> {
+    let number = word.split_once('v').map_or(word, |(number, _)| number);
+    number.parse().ok()
 }
 
 /// Lowercases and replaces every run of non-alphanumeric characters with one space.
@@ -281,7 +346,8 @@ async fn subsplease_title(show: &Show) -> Result<Option<String>> {
     Ok(match_subsplease_title(show, &titles))
 }
 
-/// Searches torrents for the next episode of the provided show sorted by score.
+/// Searches torrents for the next episode of the provided show. Releases of that episode come
+/// first, then what else the search found. Both are sorted by score.
 pub async fn search_torrents(show: &Show) -> Result<Vec<TorrentResult>> {
     let next_episode = show.progress + 1;
     let title = match subsplease_title(show).await {
@@ -320,7 +386,7 @@ pub async fn search_torrents(show: &Show) -> Result<Vec<TorrentResult>> {
     }
 
     let mut results: Vec<TorrentResult> = rss.channel.item.into_iter().map(Into::into).collect();
-    sort_torrents(&mut results);
+    sort_torrents(&mut results, next_episode);
 
     debug!(
         "Found {} torrents for '{}' episode {}",
@@ -490,6 +556,72 @@ mod tests {
             Some("Chii Fuyo".to_string())
         );
         assert_eq!(match_subsplease_title(&show, &titles[..1]), None);
+    }
+
+    #[test]
+    fn test_is_episode() {
+        for (title, episode) in [
+            (
+                "[SubsPlease] Mob Psycho 100 S3 - 05 (1080p) [F27350CA].mkv",
+                5,
+            ),
+            (
+                "[ShouryuuReppa] Mob Psycho 100 S3 05 1080p [HEVC][x265][10bit][AAC]",
+                5,
+            ),
+            (
+                "[Raze] Mob Psycho 100 S3 - 05 x265 10bit 1080p 143.88fps.mkv",
+                5,
+            ),
+            (
+                "Mob Psycho 100 II 05 (1080p WEBRip x265 HEVC 10bit AAC 2.0) [UTR]",
+                5,
+            ),
+            (
+                "[Arukoru] Mob Psycho 100 II - Episode 05 - Discord  - Choices [1080p]",
+                5,
+            ),
+            ("[SubsPlease] Some Show - 05v2 (1080p) [F27350CA].mkv", 5),
+            (
+                "Some Show S02E05 100 Meters 1080p CR WEB-DL DDP2.0 H.264-VARYG",
+                5,
+            ),
+            ("Some.Show.S02E05.1080p.WEB-DL.AAC2.0.H.264", 5),
+            (
+                "One Piece - 1100 - 1080p WEB x264 -NanDesuKa (CR).mkv",
+                1100,
+            ),
+        ] {
+            assert!(is_episode(title, episode), "{title}");
+            assert!(!is_episode(title, episode + 1), "{title}");
+        }
+        for (title, episode) in [
+            (
+                "[SubsPlease] Mob Psycho 100 S3 - 05 (1080p) [F27350CA].mkv",
+                100,
+            ),
+            ("[HatSubs] One Piece 1100-1104 (BD 1080p 10-bit Opus)", 1100),
+            ("[SweetSpot] Spy x Family (01-38) [BD HEVC 1080p AAC]", 1),
+            ("[SubsPlease] Isekai Quartet 3 (01-12) (1080p) [Batch]", 3),
+            (
+                "SPY.x.FAMILY.S01E13-E25.1080p.BluRay.REMUX.AVC.FLAC.2.0-NAN0",
+                13,
+            ),
+            (
+                "My Hero Academia S01 1080p NF WEB-DL MULTi AAC2.0 H 264-VARYG",
+                1,
+            ),
+            (
+                "[Sylvar] SPY x FAMILY Season 3 v2 (BD Remux 1080p x264 8-bit FLAC)",
+                3,
+            ),
+            (
+                "[Yameii] My Hero Academia - S00E24 [English Dub] [CR WEB-DL 1080p]",
+                24,
+            ),
+        ] {
+            assert!(!is_episode(title, episode), "{title}");
+        }
     }
 
     #[test]

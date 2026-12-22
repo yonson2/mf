@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -60,28 +61,38 @@ fun ReleasesScreen(
                 repeat(6) { Placeholder(Modifier.fillMaxWidth().height(68.dp)) }
             }
             is Load.Failed -> Message("No releases found", releases.message, "Search again", onRetry)
-            is Load.Ready -> LazyColumn(
-                contentPadding = PaddingValues(top = 48.dp, bottom = 28.dp, end = 58.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item {
-                    Text(
-                        "Choose a release",
-                        style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                }
-                itemsIndexed(releases.value) { index, release ->
-                    Release(
-                        release,
-                        onClick = { onPlay(release) },
-                        modifier = if (index == 0) Modifier.initialFocus() else Modifier,
-                    )
+            is Load.Ready -> {
+                val (exact, others) = releases.value.partition { it.exactEpisode }
+                LazyColumn(
+                    contentPadding = PaddingValues(top = 48.dp, bottom = 28.dp, end = 58.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (exact.isNotEmpty()) {
+                        item { Heading("Choose a release") }
+                        releases(exact, focusFirst = true, onPlay)
+                    }
+                    if (others.isNotEmpty()) {
+                        item { Heading("Other episodes", Modifier.padding(top = if (exact.isEmpty()) 0.dp else 20.dp)) }
+                        releases(others, focusFirst = exact.isEmpty(), onPlay)
+                    }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun Heading(text: String, modifier: Modifier = Modifier) =
+    Text(text, style = MaterialTheme.typography.headlineSmall, modifier = modifier.padding(bottom = 8.dp))
+
+private fun LazyListScope.releases(releases: List<Torrent>, focusFirst: Boolean, onPlay: (Torrent) -> Unit) =
+    itemsIndexed(releases) { index, release ->
+        Release(
+            release,
+            onClick = { onPlay(release) },
+            modifier = if (focusFirst && index == 0) Modifier.initialFocus() else Modifier,
+        )
+    }
 
 private val GroupPrefix = Regex("""^\[([^]]+)]\s*(.+)$""")
 
