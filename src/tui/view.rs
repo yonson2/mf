@@ -37,7 +37,7 @@ impl RenderView for App {
 
         if matches!(self.state, AppState::Loaded) && self.render_grid(frame, main_area) {
             let instructions = Paragraph::new(
-                "\u{f177}/\u{f175}/\u{f176}/\u{f178} or hjkl: Move  Enter: Watch  +: Watched  c: Custom link  d: Drop  q: Quit",
+                "\u{f177}/\u{f175}/\u{f176}/\u{f178} or hjkl: Move  Enter: Watch  +: Watched  c: Link  d: Drop  q: Quit",
             )
             .style(Style::default().fg(Color::Gray))
             .alignment(Alignment::Center);
@@ -238,7 +238,7 @@ impl RenderView for App {
         self.click_areas = list_item_areas(list_area, &heights, self.list_state.offset());
 
         let instructions = Paragraph::new(
-            "\u{f176}/\u{f175} or k/j: Move  Enter: Watch  +: Watched  c: Custom link  d: Drop  q: Quit",
+            "\u{f176}/\u{f175} or k/j: Move  Enter: Watch  +: Watched  c: Link  d: Drop  q: Quit",
         )
         .style(Style::default().fg(Color::Gray))
         .alignment(Alignment::Center);

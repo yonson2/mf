@@ -382,6 +382,11 @@ mod tests {
         let screen = render_to_string(&mut app, 65, 21);
         assert!(screen.contains("Show 5") && !screen.contains("Show 1"));
 
+        // The key hints fit in a standard terminal.
+        let screen = render_to_string(&mut app, 80, 24);
+        assert_eq!(app.grid_columns, 4);
+        assert!(screen.contains("q: Quit"));
+
         // Too small for covers.
         let screen = render_to_string(&mut app, 65, 12);
         assert!(screen.contains("Show 1") && screen.contains("Show 5"));
