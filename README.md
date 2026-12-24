@@ -72,7 +72,13 @@ In a terminal that supports images (kitty, iTerm2 or Sixel protocol), the shows 
 - Navigation: `j`/`k` or arrow keys, and `h`/`l` in the cover grid
 - Play selected: `Enter` (shows torrent picker, select with `Enter`)
 - Play from custom link: `c`
-- Go back: `Backspace` or `h`
+- Go back: `Esc`, `Backspace` or `h` (`Esc` or `Backspace` in text inputs)
 - Manually increase progress of a show: `+`
 - Drop selected show: `d` (confirm with `y`/`Enter`, cancel with `n`/`Esc`)
-- Quit: `q`, `Esc`, or `Ctrl-C`
+- Quit: `q` or `Ctrl-C`, and `Esc` on the main screen
+
+Mouse, or touch if your terminal sends taps as clicks:
+
+- Click a show, torrent or search result to select it, and click it again to open it
+- Scroll to move the selection
+- To select text, hold `Shift` or `Option` in most terminals

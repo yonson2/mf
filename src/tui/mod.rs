@@ -3,9 +3,9 @@ use crate::{
     tracker::{Show, TrackerClient},
 };
 use color_eyre::Result;
-use ratatui::DefaultTerminal;
+use ratatui::{DefaultTerminal, layout::Rect};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 mod actions;
@@ -21,7 +21,7 @@ pub use state::{AppState, StatusKind};
 
 use actions::Actions;
 use grid::Covers;
-use input::HandleInput;
+use input::{HandleInput, MouseCapture};
 use view::RenderView;
 
 use crossterm::event as ct_event;
@@ -43,6 +43,10 @@ pub struct App {
     grid_columns: usize,
     /// The first visible row of the grid.
     grid_offset: usize,
+    /// Where the visible shows or results are on the screen, with their indexes.
+    click_areas: Vec<(Rect, usize)>,
+    /// When the mouse wheel last moved the selection of the main screen.
+    last_scroll: Option<Instant>,
 }
 
 impl Default for App {
@@ -63,6 +67,8 @@ impl Default for App {
             covers: None,
             grid_columns: 1,
             grid_offset: 0,
+            click_areas: Vec::new(),
+            last_scroll: None,
         }
     }
 }
@@ -87,6 +93,7 @@ impl App {
     pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<()> {
         self.running = true;
         self.covers = Covers::detect();
+        let _mouse_capture = MouseCapture::enable()?;
 
         if matches!(self.state, AppState::Loading) {
             self.spawn_load_anime_data(self.event_ch.0.clone(), true);
@@ -187,8 +194,7 @@ impl App {
             }
 
             if ct_event::poll(Duration::from_millis(100))? {
-                self.handle_crossterm_events()?;
-                redraw = true;
+                redraw = self.handle_crossterm_events()?;
             }
         }
 
@@ -242,8 +248,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::torrent::TorrentResult;
     use anilist_sdk::models::MediaStatus;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
     use ratatui::{Terminal, backend::TestBackend};
 
     fn sample_show(entry_id: i32, title: &str) -> Show {
@@ -276,6 +285,8 @@ mod tests {
             covers: None,
             grid_columns: 1,
             grid_offset: 0,
+            click_areas: Vec::new(),
+            last_scroll: None,
         }
     }
 
@@ -375,6 +386,120 @@ mod tests {
         let screen = render_to_string(&mut app, 65, 12);
         assert!(screen.contains("Show 1") && screen.contains("Show 5"));
         assert_eq!(app.grid_columns, 1);
+    }
+
+    fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) -> bool {
+        app.on_mouse_event(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    fn torrent(title: &str) -> TorrentResult {
+        TorrentResult {
+            title: title.to_string(),
+            link: String::new(),
+            seeders: 1,
+            downloads: 1,
+            trusted: false,
+            remake: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn mouse_selects_opens_and_scrolls_the_grid() {
+        const CLICK: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
+        let items = (1..=7)
+            .map(|i| sample_show(i, &format!("Show {i}")))
+            .collect();
+        let mut app = test_app(items, Some(0));
+        app.covers = Some(Covers::new(ratatui_image::picker::Picker::halfblocks()));
+
+        // Two of the three rows are visible.
+        let screen = render_to_string(&mut app, 65, 41);
+        assert!(screen.contains("1-6 of 7"));
+
+        assert!(!mouse(&mut app, MouseEventKind::Moved, 30, 10));
+        assert!(!mouse(&mut app, CLICK, 0, 0));
+        assert_eq!(app.list_state.selected(), Some(0));
+
+        // The wheel moves one row, however many events it sends at once.
+        assert!(mouse(&mut app, MouseEventKind::ScrollDown, 30, 10));
+        assert!(!mouse(&mut app, MouseEventKind::ScrollDown, 30, 10));
+        assert_eq!(app.list_state.selected(), Some(3));
+
+        app.list_state.select(Some(6));
+        let screen = render_to_string(&mut app, 65, 41);
+        assert!(screen.contains("4-7 of 7"));
+        app.last_scroll = None;
+        assert!(!mouse(&mut app, MouseEventKind::ScrollDown, 30, 10));
+
+        // The first click selects, also in a scrolled grid. The second one opens.
+        assert!(mouse(&mut app, CLICK, 30, 10));
+        assert_eq!(app.list_state.selected(), Some(4));
+        assert!(matches!(app.state, AppState::Loaded));
+        assert!(mouse(&mut app, CLICK, 30, 10));
+        assert!(matches!(
+            app.state,
+            AppState::Status(StatusKind::FindingEpisode)
+        ));
+    }
+
+    #[test]
+    fn clicks_hit_wrapped_torrents() {
+        let mut app = test_app(vec![sample_show(1, "Frieren")], Some(0));
+        let results = vec![torrent(&"long ".repeat(20)), torrent("B"), torrent("C")];
+        app.state = AppState::SelectingTorrent(sample_show(1, "Frieren"), results);
+        let screen = render_to_string(&mut app, 80, 20);
+
+        for (title, index) in [("B 1 seeders", 1), ("C 1 seeders", 2)] {
+            let row = screen.lines().position(|l| l.contains(title)).unwrap();
+            assert!(mouse(
+                &mut app,
+                MouseEventKind::Down(MouseButton::Left),
+                20,
+                row as u16
+            ));
+            assert_eq!(app.list_state.selected(), Some(index));
+        }
+        assert!(!mouse(&mut app, MouseEventKind::ScrollDown, 20, 10));
+        assert!(mouse(&mut app, MouseEventKind::ScrollUp, 20, 10));
+        assert_eq!(app.list_state.selected(), Some(1));
+    }
+
+    #[test]
+    fn esc_goes_back_one_step() {
+        let mut app = test_app(vec![sample_show(1, "A"), sample_show(2, "B")], Some(1));
+        let show = sample_show(2, "B");
+        for state in [
+            AppState::Error("No torrents".to_string()),
+            AppState::SelectingTorrent(show.clone(), vec![torrent("T")]),
+            AppState::CustomLinkInput(show, "magnet".to_string()),
+        ] {
+            app.previous_main_selection = Some(1);
+            app.list_state.select(Some(0));
+            app.state = state;
+            app.on_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            assert!(matches!(app.state, AppState::Loaded));
+            assert_eq!(app.list_state.selected(), Some(1));
+            assert!(app.running);
+        }
+
+        // An error during playback doesn't hide that the episode still plays.
+        app.playback_stop = Some(CancellationToken::new());
+        app.state = AppState::Error("No progress update".to_string());
+        app.on_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(matches!(
+            app.state,
+            AppState::Status(StatusKind::PlayingEpisode)
+        ));
+
+        app.playback_stop = None;
+        app.state = AppState::Loaded;
+        app.on_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.running);
     }
 
     #[test]

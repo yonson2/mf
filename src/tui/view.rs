@@ -1,6 +1,6 @@
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Direction, Rect},
+    layout::{Alignment, Constraint, Direction, Margin, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
@@ -14,7 +14,8 @@ use crate::{
 use super::App;
 use super::state::{AppState, StatusKind};
 use super::utils::{
-    calculate_wrapped_height, center_horizontal, center_vertical, is_valid_episode_input, wrap_line,
+    calculate_wrapped_height, center_horizontal, center_vertical, is_valid_episode_input,
+    list_item_areas, wrap_line,
 };
 
 pub trait RenderView {
@@ -23,6 +24,7 @@ pub trait RenderView {
 
 impl RenderView for App {
     fn render(&mut self, frame: &mut Frame) {
+        self.click_areas.clear();
         let area = frame.area();
 
         let main_chunks = ratatui::layout::Layout::default()
@@ -35,7 +37,7 @@ impl RenderView for App {
 
         if matches!(self.state, AppState::Loaded) && self.render_grid(frame, main_area) {
             let instructions = Paragraph::new(
-                "\u{f177}/\u{f175}/\u{f176}/\u{f178} or hjkl: Navigate  Enter: Torrent  c: Custom link  d: Drop  q/Esc: Quit",
+                "\u{f177}/\u{f175}/\u{f176}/\u{f178} or hjkl: Move  Enter: Watch  +: Watched  c: Custom link  d: Drop  q: Quit",
             )
             .style(Style::default().fg(Color::Gray))
             .alignment(Alignment::Center);
@@ -114,7 +116,7 @@ impl RenderView for App {
             AppState::AddingSearchResults(query, results) => {
                 let results_clone = results.clone();
                 let query_clone = query.clone();
-                render_search_results(
+                self.click_areas = render_search_results(
                     &mut self.list_state,
                     frame,
                     list_area,
@@ -139,7 +141,7 @@ impl RenderView for App {
             AppState::SelectingTorrent(show, results) => {
                 let show_clone = show.clone();
                 let results_clone = results.clone();
-                render_torrent_selection(
+                self.click_areas = render_torrent_selection(
                     &mut self.list_state,
                     frame,
                     list_area,
@@ -193,7 +195,7 @@ impl RenderView for App {
                     .style(Style::default().fg(Color::Red));
                 frame.render_widget(error_msg, list_area);
 
-                let instructions = Paragraph::new("Error occurred. q/Esc: Quit")
+                let instructions = Paragraph::new("Enter/Esc: Back • q: Quit")
                     .style(Style::default().fg(Color::Gray))
                     .alignment(Alignment::Center);
                 frame.render_widget(instructions, instruction_area);
@@ -225,6 +227,7 @@ impl RenderView for App {
             })
             .collect();
 
+        let heights: Vec<u16> = items.iter().map(|item| item.height() as u16).collect();
         let list = List::new(items)
             .block(Block::default().borders(Borders::NONE))
             .highlight_style(Style::default().add_modifier(Modifier::BOLD))
@@ -232,9 +235,10 @@ impl RenderView for App {
             .style(Style::default().fg(Color::White));
 
         frame.render_stateful_widget(list, list_area, &mut self.list_state);
+        self.click_areas = list_item_areas(list_area, &heights, self.list_state.offset());
 
         let instructions = Paragraph::new(
-            "\u{f176}/\u{f175} or k/j: Navigate  Enter: Torrent  c: Custom link  d: Drop  q/Esc: Quit",
+            "\u{f176}/\u{f175} or k/j: Move  Enter: Watch  +: Watched  c: Custom link  d: Drop  q: Quit",
         )
         .style(Style::default().fg(Color::Gray))
         .alignment(Alignment::Center);
@@ -256,7 +260,7 @@ fn render_search_input(frame: &mut Frame, list_area: Rect, instruction_area: Rec
 
     frame.render_widget(search_input, list_area);
 
-    let instructions = Paragraph::new("Type to search • Enter: Search • q/Esc: Quit")
+    let instructions = Paragraph::new("Type to search • Enter: Search • Esc: Quit")
         .style(Style::default().fg(Color::Gray))
         .alignment(Alignment::Center);
     frame.render_widget(instructions, instruction_area);
@@ -269,7 +273,7 @@ fn render_search_results(
     instruction_area: Rect,
     results: &[SearchResult],
     query: &str,
-) {
+) -> Vec<(Rect, usize)> {
     let items: Vec<ListItem> = results
         .iter()
         .map(|result| {
@@ -284,6 +288,7 @@ fn render_search_results(
         })
         .collect();
 
+    let heights: Vec<u16> = items.iter().map(|item| item.height() as u16).collect();
     let list = List::new(items)
         .block(
             Block::default()
@@ -299,11 +304,14 @@ fn render_search_results(
     frame.render_stateful_widget(list, list_area, list_state);
 
     let instructions = Paragraph::new(
-        "\u{f176} / \u{f175} or k / j: Navigate • Enter: Select • Backspace: Back • q/Esc: Quit",
+        "\u{f176} / \u{f175} or k / j: Navigate • Enter: Select • Esc: Back • q: Quit",
     )
     .style(Style::default().fg(Color::Gray))
     .alignment(Alignment::Center);
     frame.render_widget(instructions, instruction_area);
+
+    let inner = list_area.inner(Margin::new(1, 1));
+    list_item_areas(inner, &heights, list_state.offset())
 }
 
 fn render_torrent_selection(
@@ -313,7 +321,7 @@ fn render_torrent_selection(
     instruction_area: Rect,
     show: &Show,
     results: &[TorrentResult],
-) {
+) -> Vec<(Rect, usize)> {
     let available_width = list_area.width.saturating_sub(2) as usize;
     let items: Vec<ListItem> = results
         .iter()
@@ -352,6 +360,7 @@ fn render_torrent_selection(
         })
         .collect();
 
+    let heights: Vec<u16> = items.iter().map(|item| item.height() as u16).collect();
     let list = List::new(items)
         .block(
             Block::default()
@@ -367,11 +376,14 @@ fn render_torrent_selection(
     frame.render_stateful_widget(list, list_area, list_state);
 
     let instructions = Paragraph::new(
-        "\u{f176} / \u{f175} or k / j: Navigate • Enter: Stream • Backspace: Back • q/Esc: Quit",
+        "\u{f176} / \u{f175} or k / j: Navigate • Enter: Watch • Esc: Back • q: Quit",
     )
     .style(Style::default().fg(Color::Gray))
     .alignment(Alignment::Center);
     frame.render_widget(instructions, instruction_area);
+
+    let inner = list_area.inner(Margin::new(1, 1));
+    list_item_areas(inner, &heights, list_state.offset())
 }
 
 fn render_episode_input(
@@ -397,9 +409,9 @@ fn render_episode_input(
     frame.render_widget(episode_input, list_area);
 
     let instructions = if is_valid {
-        "Enter episode number • Enter: Confirm • Backspace: Back • q/Esc: Quit"
+        "Enter episode number • Enter: Confirm • Esc: Back"
     } else {
-        "Enter a valid episode number • Backspace: Back • q/Esc: Quit"
+        "Enter a valid episode number • Esc: Back"
     };
 
     let instruction_widget = Paragraph::new(instructions)
@@ -431,10 +443,9 @@ fn render_custom_link_input(
 
     frame.render_widget(link_input, list_area);
 
-    let instructions =
-        Paragraph::new("Paste torrent/magnet link • Enter: Play • Backspace: Back • q/Esc: Quit")
-            .style(Style::default().fg(Color::Gray))
-            .alignment(Alignment::Center);
+    let instructions = Paragraph::new("Paste torrent/magnet link • Enter: Play • Esc: Back")
+        .style(Style::default().fg(Color::Gray))
+        .alignment(Alignment::Center);
     frame.render_widget(instructions, instruction_area);
 }
 

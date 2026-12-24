@@ -27,6 +27,7 @@ const COVER_WIDTH: u16 = 18;
 const BORDER: u16 = 1;
 const CELL_WIDTH: u16 = COVER_WIDTH + 2 * BORDER;
 const HEADER_HEIGHT: u16 = 2;
+const POSITION_HEIGHT: u16 = 1;
 /// Stands in for the drawn frame. Looks equally thick on all sides because cells are tall.
 const FRAME: border::Set = border::Set {
     top_left: "▄",
@@ -213,14 +214,8 @@ impl App {
         };
 
         let cover_height = covers.cover_height();
-        let grid_height = area.height.saturating_sub(HEADER_HEIGHT);
-        // Small windows only have space for one line of each title.
-        let title_lines = if grid_height >= cover_height + 2 * BORDER + 3 {
-            2
-        } else {
-            1
-        };
-        let cell_height = cover_height + 2 * BORDER + title_lines + 1;
+        let grid_height = area.height.saturating_sub(HEADER_HEIGHT + POSITION_HEIGHT);
+        let cell_height = cover_height + 2 * BORDER + 1;
         let fitting_columns = area.width / CELL_WIDTH;
         let fitting_rows = grid_height / cell_height;
         if self.items.is_empty() || fitting_columns < 2 || fitting_rows == 0 {
@@ -237,16 +232,30 @@ impl App {
             .clamp((selected_row + 1).saturating_sub(rows), selected_row);
         self.grid_offset = first_row;
 
-        let content = center_vertical(area, HEADER_HEIGHT + rows as u16 * cell_height);
-        let [header, grid] =
-            Layout::vertical([Constraint::Length(HEADER_HEIGHT), Constraint::Fill(1)])
-                .areas(content);
+        let content = center_vertical(
+            area,
+            HEADER_HEIGHT + rows as u16 * cell_height + POSITION_HEIGHT,
+        );
+        let [header, grid, position] = Layout::vertical([
+            Constraint::Length(HEADER_HEIGHT),
+            Constraint::Fill(1),
+            Constraint::Length(POSITION_HEIGHT),
+        ])
+        .areas(content);
         if let Some(show) = self.items.get(selected) {
             let lines = vec![
                 Line::from(show.title.as_str()).bold(),
                 Line::from(availability(show)).fg(Color::Gray),
             ];
             frame.render_widget(Paragraph::new(lines).centered(), header);
+        }
+
+        let total = self.items.len();
+        if total > rows * columns {
+            let first = first_row * columns;
+            let last = (first + rows * columns).min(total);
+            let text = Line::from(format!("{}-{last} of {total}", first + 1));
+            frame.render_widget(text.fg(Color::Gray).centered(), position);
         }
 
         let grid = center_horizontal(grid, columns as u16 * CELL_WIDTH);
@@ -259,7 +268,8 @@ impl App {
                 cell_height,
             );
             let image = covers.images.get(&show.media_id).and_then(Option::as_ref);
-            render_show(frame, cell, show, image, title_lines, index == selected);
+            render_show(frame, cell, show, image, index == selected);
+            self.click_areas.push((cell, index));
         }
         true
     }
@@ -274,16 +284,8 @@ fn availability(show: &Show) -> String {
     }
 }
 
-fn render_show(
-    frame: &mut Frame,
-    area: Rect,
-    show: &Show,
-    image: Option<&Cover>,
-    title_lines: u16,
-    selected: bool,
-) {
-    let [cover, text] =
-        Layout::vertical([Constraint::Fill(1), Constraint::Length(title_lines + 1)]).areas(area);
+fn render_show(frame: &mut Frame, area: Rect, show: &Show, image: Option<&Cover>, selected: bool) {
+    let [cover, text] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
 
     let border = Block::bordered().border_set(FRAME);
     let inner = border.inner(cover);
@@ -300,6 +302,10 @@ fn render_show(
             let color = show.cover_color.as_deref().map(Color::from_str);
             let color = color.and_then(|c| c.ok()).unwrap_or(Color::DarkGray);
             frame.render_widget(Block::new().bg(color), inner);
+            // Without its art, only the title tells which show it is.
+            let title = wrap_line(&Line::from(show.title.as_str()), inner.width.into());
+            let area = center_vertical(inner, title.height() as u16);
+            frame.render_widget(Paragraph::new(title).centered().bg(Color::Reset), area);
         }
     }
 
@@ -308,18 +314,56 @@ fn render_show(
     } else {
         Style::new().fg(Color::Gray)
     };
-    let title = Line::from(Span::styled(show.title.as_str(), style));
-    let mut lines = wrap_line(&title, usize::from(COVER_WIDTH - 1)).lines;
-    if lines.len() > usize::from(title_lines) {
-        lines.truncate(usize::from(title_lines));
-        lines[usize::from(title_lines) - 1].push_span(Span::styled("…", style));
-    }
-    lines.push(Line::from(vec![
+    let episodes = Line::from(vec![
         Span::styled(format!("Ep {}  ", show.progress + 1), style),
         Span::from(format!("{} new!", show.latest - show.progress))
             .fg(Color::Red)
             .bold(),
-    ]));
+    ]);
     let text = Rect::new(text.x + BORDER, text.y, COVER_WIDTH, text.height);
-    frame.render_widget(Paragraph::new(lines), text);
+    frame.render_widget(episodes, text);
+}
+
+#[cfg(test)]
+mod tests {
+    use anilist_sdk::models::MediaStatus;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    use super::*;
+
+    #[test]
+    fn title_is_only_on_the_placeholder() {
+        let show = Show {
+            title: "Shuiro no Kamen".to_string(),
+            alt_titles: Vec::new(),
+            media_id: 1,
+            entry_id: 1,
+            progress: 3,
+            latest: 5,
+            status: MediaStatus::Releasing,
+            cover_url: None,
+            cover_color: None,
+        };
+        let plain = Picker::halfblocks()
+            .new_protocol(
+                RgbaImage::new(180, 280).into(),
+                Rect::new(0, 0, COVER_WIDTH, 14),
+                Resize::Fit(None),
+            )
+            .unwrap();
+        let cover = Cover {
+            plain,
+            selected: None,
+        };
+
+        for (image, has_title) in [(None, true), (Some(&cover), false)] {
+            let mut terminal = Terminal::new(TestBackend::new(CELL_WIDTH, 17)).unwrap();
+            terminal
+                .draw(|frame| render_show(frame, frame.area(), &show, image, false))
+                .unwrap();
+            let screen = terminal.backend().to_string();
+            assert_eq!(screen.contains("Shuiro no Kamen"), has_title);
+            assert!(screen.contains("Ep 4  2 new!"));
+        }
+    }
 }

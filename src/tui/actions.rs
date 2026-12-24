@@ -35,6 +35,7 @@ pub trait Actions {
     fn start_drop_confirmation(&mut self);
     fn confirm_drop_show(&mut self, show: Show);
     fn cancel_drop_confirmation(&mut self);
+    fn dismiss_error(&mut self);
 }
 
 impl Actions for App {
@@ -260,6 +261,19 @@ impl Actions for App {
     fn cancel_drop_confirmation(&mut self) {
         self.restore_main_selection();
         self.state = AppState::Loaded;
+    }
+
+    fn dismiss_error(&mut self) {
+        if self.playback_stop.is_some() {
+            self.state = AppState::Status(StatusKind::PlayingEpisode);
+        } else if self.items.is_empty() {
+            // There is no list to go back to, so load it.
+            self.state = AppState::Loading;
+            self.spawn_load_anime_data(self.event_ch.0.clone(), true);
+        } else {
+            self.restore_main_selection();
+            self.state = AppState::Loaded;
+        }
     }
 
     fn perform_search(&mut self, query: &str) -> JoinHandle<()> {

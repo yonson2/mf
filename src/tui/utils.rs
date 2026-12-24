@@ -73,6 +73,20 @@ pub(crate) fn calculate_wrapped_height(titles: &[&str], available_width: usize) 
         .sum::<u16>()
 }
 
+/// Where a list with items of these heights draws each visible one, with its index.
+pub(crate) fn list_item_areas(area: Rect, heights: &[u16], offset: usize) -> Vec<(Rect, usize)> {
+    let mut y = area.y;
+    let mut areas = Vec::new();
+    for (index, &height) in heights.iter().enumerate().skip(offset) {
+        if y + height > area.bottom() {
+            break;
+        }
+        areas.push((Rect::new(area.x, y, area.width, height), index));
+        y += height;
+    }
+    areas
+}
+
 pub(crate) fn is_valid_episode_input(input: &str) -> bool {
     if input.is_empty() {
         return true;

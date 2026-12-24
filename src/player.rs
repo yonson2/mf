@@ -13,7 +13,13 @@ use tokio_util::sync::CancellationToken;
 
 /// Plays `url` on the TV if there is one, otherwise with a local `mpv`.
 /// Returns when the player closes, or after closing it if `stop` is cancelled.
-async fn run_player(url: &str, tv: Option<&Tv>, stop: &CancellationToken) -> Result<()> {
+/// Without `terminal_input`, `mpv` leaves the keys and the mouse of the terminal to the TUI.
+async fn run_player(
+    url: &str,
+    tv: Option<&Tv>,
+    stop: &CancellationToken,
+    terminal_input: bool,
+) -> Result<()> {
     if let Some(tv) = tv {
         tv.play(url).await?;
         tokio::select! {
@@ -26,6 +32,7 @@ async fn run_player(url: &str, tv: Option<&Tv>, stop: &CancellationToken) -> Res
     // Launch mpv
     let mut child = Command::new("mpv")
         .arg(url)
+        .args((!terminal_input).then_some("--input-terminal=no"))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -71,7 +78,7 @@ pub async fn play_torrent_raw(torrent_url: &str, on_tv: bool) -> Result<()> {
     let (url, server_handle) =
         http::start_http_server(stream.clone(), tv.as_ref().map(|t| t.local_ip)).await?;
 
-    let played = run_player(&url, tv.as_ref(), &stop).await;
+    let played = run_player(&url, tv.as_ref(), &stop, true).await;
 
     // Stop the HTTP server
     server_handle.abort();
@@ -131,7 +138,7 @@ pub async fn play_torrent_with_mpv(
         }
     });
 
-    let played = run_player(&url, tv.as_ref(), &stop).await;
+    let played = run_player(&url, tv.as_ref(), &stop, false).await;
 
     // Abort the progress update task if still pending
     progress_update_task.abort();
